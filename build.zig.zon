@@ -1,0 +1,14 @@
+.{
+    .name = .json,
+    .fingerprint = 0x6b072545ddd27c49,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "LICENSE",
+        "README.md",
+    },
+}

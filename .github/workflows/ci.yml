@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  zig:
+    name: Zig (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Zig from .zigversion
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="$(tr -d '[:space:]' < .zigversion)"
+          if [ "$pinned" != "0.17.1" ]; then
+            echo "Expected .zigversion to be 0.17.1 (matching pinned SHA-256 checksums), got: $pinned" >&2
+            exit 1
+          fi
+
+          os="$(uname -s)"
+          arch="$(uname -m)"
+          case "${os}:${arch}" in
+            Linux:x86_64)
+              target="x86_64-linux"
+              sha256="3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+              ;;
+            Linux:aarch64|Linux:arm64)
+              target="aarch64-linux"
+              sha256="a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795"
+              ;;
+            Darwin:arm64|Darwin:aarch64)
+              target="aarch64-macos"
+              sha256="75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
+              ;;
+            Darwin:x86_64)
+              target="x86_64-macos"
+              sha256="9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7"
+              ;;
+            *)
+              echo "Unsupported runner platform: ${os}:${arch}" >&2
+              exit 1
+              ;;
+          esac
+
+          archive="$RUNNER_TEMP/zig-${target}-${pinned}.tar.xz"
+          dest="$RUNNER_TEMP/zig-${pinned}"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            "https://ziglang.org/download/${pinned}/zig-${target}-${pinned}.tar.xz"
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s  %s\n' "$sha256" "$archive" | sha256sum -c -
+          else
+            printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -
+          fi
+          mkdir -p "$dest"
+          tar -xJf "$archive" -C "$dest" --strip-components=1
+          rm -f "$archive"
+          echo "$dest" >> "$GITHUB_PATH"
+
+      - name: Verify Zig version
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="$(tr -d '[:space:]' < .zigversion)"
+          actual="$(zig version)"
+          echo "Installed Zig: $actual"
+          test "$actual" = "$pinned"
+
+      - name: Check (Debug + ReleaseSafe)
+        shell: bash
+        run: zig build check --summary all
+
+      - name: Fuzz and adversarial suites (ReleaseSafe)
+        shell: bash
+        run: zig build fuzz --summary all
+
+      - name: Benchmark smoke (ReleaseFast)
+        shell: bash
+        run: zig build bench -Doptimize=ReleaseFast

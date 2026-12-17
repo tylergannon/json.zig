@@ -1,0 +1,9 @@
+# Zig build artifacts and caches
+.zig-cache/
+zig-out/
+zig-pkg/
+
+# Local environment and OS cruft
+.env
+.env.*
+.DS_Store
