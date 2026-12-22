@@ -1,0 +1,1 @@
+{"verdict":"revise","confidence":0.85,"findings":[{"file":"src/cursor.zig","line":212,"severity":"blocker","message":"Index can run past the buffer","suggestion":"Check len before the read"},{"file":"README.md","line":9,"severity":"note","message":"Typo: état","suggestion":null}],"summary":"Mostly fine.\nOne blocker in the parser — see \"findings\"."}

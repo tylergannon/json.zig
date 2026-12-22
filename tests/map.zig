@@ -746,7 +746,7 @@ test "map: schema emits exact additionalProperties for root, optional, nested, a
         const s = try schemaToSlice(codec.Map(u32), testing.allocator, .{});
         defer testing.allocator.free(s);
         try testing.expectEqualStrings(
-            "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295}}",
+            "{\"type\":\"object\",\"additionalProperties\":{\"description\":\"Integer from 0 to 4294967295.\",\"type\":\"integer\"}}",
             s,
         );
     }

@@ -1,0 +1,1 @@
+invalid: OutOfRange at byte 42, path .items[0].quantity

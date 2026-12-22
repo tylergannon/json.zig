@@ -1,0 +1,5 @@
+{
+  "name": "badge",
+  "shape": { "radius": 2.5, "type": "circle" },
+  "outline": { "type": "rect", "width": 6, "height": 4.0 }
+}
