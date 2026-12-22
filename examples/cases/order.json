@@ -1,0 +1,10 @@
+{
+  "id": 18446744073709551615,
+  "items": [
+    { "sku": "ZX-1", "quantity": 2, "unit_price": 19.99 },
+    { "sku": "ZX-2", "quantity": 65535, "unit_price": 1e-2 }
+  ],
+  "box_cm": [30, 20.5, 10],
+  "payment": { "method": "invoice", "net_days": 30 },
+  "gift_note": null
+}

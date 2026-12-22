@@ -8,6 +8,21 @@ const test_suites = .{
     .{ "test-adversarial", "Run invalid and adversarial input tests", "tests/adversarial.zig", true, false },
 };
 
+/// Example types that have `<name>.json`, `<name>.canonical.json` and `<name>.schema.json`
+/// in examples/cases.
+const example_types = .{ "review", "drawing", "order", "tree", "env" };
+
+/// Inputs that `check` must reject: type name, then the case file's base name.
+const example_rejections = .{
+    .{ "review", "review.unknown-key" },
+    .{ "review", "review.bad-enum" },
+    .{ "review", "review.missing-key" },
+    .{ "drawing", "drawing.unknown-tag" },
+    .{ "order", "order.out-of-range" },
+    .{ "order", "order.wrong-length" },
+    .{ "order", "order.truncated" },
+};
+
 fn addSuiteRun(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -70,6 +85,12 @@ pub fn build(b: *std.Build) void {
     fix_step.dependOn(&run_fix_tests.step);
     test_all.dependOn(&run_fix_tests.step);
 
+    // Tests written inside src/*.zig only run when the library module itself is the test root.
+    const run_src_tests = b.addRunArtifact(b.addTest(.{ .root_module = json_mod }));
+    const src_step = b.step("test-src", "Run the tests written inside src/*.zig");
+    src_step.dependOn(&run_src_tests.step);
+    test_all.dependOn(&run_src_tests.step);
+
     inline for (test_suites) |suite| {
         const step_name, const desc, const src_path, const needs_fixtures, const needs_opts = suite;
         const run_tests = addSuiteRun(
@@ -110,6 +131,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         check_step.dependOn(&b.addRunArtifact(mode_fix_tests).step);
+        check_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mode_json_mod })).step);
 
         inline for (test_suites) |suite| {
             _, _, const src_path, const needs_fixtures, const needs_opts = suite;
@@ -161,6 +183,95 @@ pub fn build(b: *std.Build) void {
             );
             fuzz_step.dependOn(&run_tests.step);
         }
+    }
+
+    // `zig build example -- <command> ...` runs the example CLI (examples/cli.zig).
+    const example_mod = b.createModule(.{
+        .root_source_file = b.path("examples/cli.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    example_mod.addImport("json", json_mod);
+    example_mod.addImport("fixtures", fixtures_mod);
+    const example_exe = b.addExecutable(.{
+        .name = "json-example",
+        .root_module = example_mod,
+    });
+    const run_example = b.addRunArtifact(example_exe);
+    run_example.addPassthruArgs();
+    const example_step = b.step("example", "Run the example CLI: zig build example -- <command> [arguments]");
+    example_step.dependOn(&run_example.step);
+
+    // `zig build examples` runs the example CLI over every file in examples/cases and compares
+    // what it prints with the recorded output next to the input.
+    const examples_step = b.step("examples", "Run the example CLI over examples/cases and compare its output");
+    inline for (example_types) |name| {
+        // Zig type -> JSON Schema.
+        const schema = b.addRunArtifact(example_exe);
+        schema.addArgs(&.{ "schema", name });
+        schema.expectStdOutEqual(@embedFile("examples/cases/" ++ name ++ ".schema.json"));
+        examples_step.dependOn(&schema.step);
+
+        // Hand-written JSON -> Zig value -> canonical JSON.
+        const convert = b.addRunArtifact(example_exe);
+        convert.addArgs(&.{ "convert", name });
+        convert.addFileArg(b.path("examples/cases/" ++ name ++ ".json"));
+        convert.expectStdOutEqual(@embedFile("examples/cases/" ++ name ++ ".canonical.json"));
+        examples_step.dependOn(&convert.step);
+
+        // Canonical JSON converts to itself.
+        const again = b.addRunArtifact(example_exe);
+        again.addArgs(&.{ "convert", name });
+        again.addFileArg(b.path("examples/cases/" ++ name ++ ".canonical.json"));
+        again.expectStdOutEqual(@embedFile("examples/cases/" ++ name ++ ".canonical.json"));
+        examples_step.dependOn(&again.step);
+    }
+    {
+        const keywords = b.addRunArtifact(example_exe);
+        keywords.addArgs(&.{ "schema", "order", "--keywords" });
+        keywords.expectStdOutEqual(@embedFile("examples/cases/order.keywords.schema.json"));
+        examples_step.dependOn(&keywords.step);
+    }
+    inline for (example_rejections) |case| {
+        // JSON that does not fit the type -> reason, byte offset and path.
+        const type_name, const file = case;
+        const check = b.addRunArtifact(example_exe);
+        check.addArgs(&.{ "check", type_name });
+        check.addFileArg(b.path("examples/cases/" ++ file ++ ".json"));
+        check.expectExitCode(1);
+        check.expectStdOutEqual("");
+        check.expectStdErrEqual(@embedFile("examples/cases/" ++ file ++ ".error.txt"));
+        examples_step.dependOn(&check.step);
+    }
+    test_all.dependOn(examples_step);
+    check_step.dependOn(examples_step);
+
+    // `zig build example-live-<provider>` sends the example schemas to a real model and decodes
+    // its replies (examples/live.sh). Needs that provider's CLI, signed in; not part of `test`.
+    inline for (.{ "codex", "claude", "gemini" }) |provider| {
+        const live = b.addSystemCommand(&.{ "sh", "examples/live.sh", provider });
+        live.addArtifactArg(example_exe);
+        live.has_side_effects = true;
+        const live_step = b.step("example-live-" ++ provider, "Send the example schemas to " ++ provider ++ " and decode its replies");
+        live_step.dependOn(&live.step);
+    }
+
+    // `zig build prove` checks the codec against a third-party JSON Schema validator, Python's
+    // JSON parser and JSONTestSuite (examples/prove.py). Needs `uv` and network access for the
+    // first run. The CLI is built ReleaseSafe so every safety check stays on.
+    {
+        const safe_json = b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = .ReleaseSafe });
+        const safe_fixtures = b.createModule(.{ .root_source_file = b.path("fixtures/root.zig"), .target = target, .optimize = .ReleaseSafe });
+        const safe_mod = b.createModule(.{ .root_source_file = b.path("examples/cli.zig"), .target = target, .optimize = .ReleaseSafe });
+        safe_mod.addImport("json", safe_json);
+        safe_mod.addImport("fixtures", safe_fixtures);
+        const safe_exe = b.addExecutable(.{ .name = "json-example-safe", .root_module = safe_mod });
+        const prove = b.addSystemCommand(&.{ "uv", "run", "--quiet", "--with", "jsonschema==4.26.0", "examples/prove.py" });
+        prove.addArtifactArg(safe_exe);
+        prove.addPassthruArgs();
+        prove.has_side_effects = true;
+        const prove_step = b.step("prove", "Check the codec against an independent validator, parser and JSONTestSuite");
+        prove_step.dependOn(&prove.step);
     }
 
     // `zig build bench` runs the standalone 5-workload TSV benchmark.

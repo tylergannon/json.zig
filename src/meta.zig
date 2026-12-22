@@ -2,7 +2,17 @@ const std = @import("std");
 const math = std.math;
 const layout = @import("layout.zig");
 
-pub const SchemaOptions = struct { emit_max_items: bool = false };
+/// Constraint keywords are off by default because Anthropic structured outputs reject them
+/// with a 400 (OpenAI and Gemini accept them). While a keyword is off, `writeSchema` states
+/// the same limit in the node's `description`, and decode still enforces it.
+pub const SchemaOptions = struct {
+    /// Emit `maxItems` on slices annotated with `max_items`.
+    emit_max_items: bool = false,
+    /// Emit `minimum`/`maximum` on integers.
+    emit_integer_bounds: bool = false,
+    /// Emit `minItems`/`maxItems` on fixed-size arrays.
+    emit_array_lengths: bool = false,
+};
 pub const ScratchClaim = union(enum) { auto, bounded, expandable, max_bytes: usize };
 
 pub const Bounds = struct {
@@ -395,19 +405,36 @@ const GraphState = struct {
     }
 };
 
+/// Schema definition name for a type name: each dotted path keeps only its last component and
+/// the pieces are joined with `_`, so `app.Tree` is `Tree` and `app.List(app.Item)` is `List_Item`.
+fn defBaseName(comptime full: []const u8) []const u8 {
+    var buf: [full.len]u8 = undefined;
+    var n: usize = 0;
+    // Start of the component being read; `n` rewinds to it when a `.` shows it was a namespace.
+    var seg: usize = 0;
+    for (full) |c| {
+        if (std.ascii.isAlphanumeric(c) or c == '_') {
+            if (n == seg and n != 0) {
+                buf[n] = '_';
+                n += 1;
+            }
+            buf[n] = c;
+            n += 1;
+        } else if (c == '.') {
+            n = seg;
+        } else {
+            seg = n;
+        }
+    }
+    if (n == 0) return "Type";
+    const frozen = buf[0..n].*;
+    return &frozen;
+}
+
 fn buildDefs(comptime rec: []const type) []const DefEntry {
     var out: [rec.len]DefEntry = undefined;
     for (rec, 0..) |T, i| {
-        const full = @typeName(T);
-        const tail = if (std.mem.lastIndexOfScalar(u8, full, '.')) |dot| full[dot + 1 ..] else full;
-        var buf: [tail.len]u8 = undefined;
-        var n: usize = 0;
-        for (tail) |c| if (std.ascii.isAlphanumeric(c) or c == '_' or c == '-') {
-            buf[n] = c;
-            n += 1;
-        };
-        const frozen_base = buf[0..n].*;
-        const base: []const u8 = if (n == 0) "Type" else &frozen_base;
+        const base = defBaseName(@typeName(T));
         var cand: []const u8 = base;
         var k: usize = 2;
         while (true) : (k += 1) {

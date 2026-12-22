@@ -6,7 +6,7 @@ A comptime shape-specialized, single-allocation typed JSON codec and JSON Schema
 
 - **Single-allocation decode:** `0` allocations on fixed shapes and `1` allocation (`0` remaps) on every dynamic shape — all decoded slices and strings live in one descending-alignment block allocated from `result_allocator`.
 - **Strict by default:** RFC 8259 grammar, closed objects, strict RFC 3629 UTF-8 validation on both decode and encode (with opt-in `EncodeOptions{ .validate_utf8 = false }` for already-validated strings), exact 0-based error offsets and paths via `Diagnostic`, and shortest round-trip `f32`/`f64` formatting.
-- **Built-in JSON Schema:** `Codec(T).writeSchema` emits JSON Schema directly from your Zig types, including tagged unions (discriminator first, payload fields in declaration order), recursive `$defs`/`$ref`, and per-field `json_schema` annotations.
+- **Built-in JSON Schema:** `Codec(T).writeSchema` emits JSON Schema directly from your Zig types, including tagged unions (discriminator first, payload fields in declaration order), recursive `$defs`/`$ref`, and per-field `json_schema` annotations. The default output fits the strict structured-output modes of Anthropic, OpenAI, and Gemini.
 - **Portable SIMD:** AVX2, SSSE3, baseline `x86_64` SSE2, and AArch64 NEON.
 
 ---
@@ -103,15 +103,20 @@ const Answer = struct {
 pub fn example(allocator: std.mem.Allocator, input: []const u8) !void {
     const C = json.Codec(Answer);
 
+    // A decoded value has no `deinit`: its strings and slices live in one block taken
+    // from the allocator you pass, so decode into an arena and free the arena.
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+
     // 1. Emit JSON Schema for Answer
     var schema_buf: std.Io.Writer.Allocating = .init(allocator);
     defer schema_buf.deinit();
     try C.writeSchema(&schema_buf.writer, .{});
 
-    // 2. Decode into a single allocation from `allocator` (pass `&diag` or `null`)
+    // 2. Decode into a single allocation from the arena (pass `&diag` or `null`)
     var segments: [8]json.Segment = undefined;
     var diag: json.Diagnostic = .{ .storage = &segments };
-    const answer = C.decode(allocator, input, &diag) catch |err| {
+    const answer = C.decode(arena.allocator(), input, &diag) catch |err| {
         // On WireError, diag.reason, diag.offset, and diag.path describe the failure.
         return err;
     };
@@ -131,18 +136,85 @@ pub fn example(allocator: std.mem.Allocator, input: []const u8) !void {
 ### API Summary
 
 - **`json.Codec(T)`** — `decode`, `decodeWithWorkspace`, `encode`, `encodeWithOptions`, `writeSchema`, and `Workspace`.
+- **Freeing a decoded value:** There is no `free` or `deinit`. A value whose type has strings, slices, or maps owns one block from `result_allocator`, and the codec does not hand that block back. Decode into an `ArenaAllocator` (or another allocator you reset as a whole) and release it when you are done with the value. Passing a general-purpose allocator leaks the block. Types made only of fixed-size fields allocate nothing.
 - **Diagnostics (`json.Diagnostic`, `json.Segment`):** Pass `null` for zero diagnostic overhead, or `&diag` to capture `reason`, 0-based byte `offset`, `path`, and `depth` on any `WireError`. Success and `ResourceError`s leave `diag` untouched.
 - **Workspaces (`json.FixedWorkspace`, `json.ExpandableWorkspace`):** Reuse across calls with `decodeWithWorkspace`, or use `ExpandableWorkspace` for recursive and large unbounded types.
 - **Dynamic string maps (`json.Map(V)`):** Bounded JSON objects with dynamic string keys (up to 256 entries), decoded into the same single result block.
+- **Schema options (`json.SchemaOptions`):** `emit_integer_bounds`, `emit_array_lengths`, and `emit_max_items` turn on `minimum`/`maximum`, fixed-array `minItems`/`maxItems`, and slice `maxItems`. All default to off; see [Model provider compatibility](#model-provider-compatibility).
 - **Schema annotations:** Structs are closed by default; nullable fields still require their key unless annotated with `pub const json_schema = .{ .fields = .{ .note = .{ .required = false } } };` (or `.require_nullable_fields = false`).
+
+---
+
+## Examples
+
+[`examples/cli.zig`](examples/cli.zig) is a small CLI over the public API. It writes schemas, validates JSON, and converts JSON through the types in [`examples/types.zig`](examples/types.zig).
+
+```sh
+zig build example -- schema drawing
+zig build example -- convert order examples/cases/order.json
+zig build example -- check review examples/cases/review.bad-enum.json
+# invalid: UnknownEnum at byte 11, path .verdict   (exit status 1, which zig build reports as a failed step)
+```
+
+[`examples/cases`](examples/cases) holds inputs with the output each one must produce: the schema for each type, hand-written JSON with its canonical form, and rejected inputs with the reported reason, offset, and path. `zig build examples` runs them all and compares.
+
+`zig build prove` judges the codec with tools this project did not write: the [`jsonschema`](https://github.com/python-jsonschema/jsonschema) validator, Python's JSON parser, and [JSONTestSuite](https://github.com/nst/JSONTestSuite). It needs [`uv`](https://docs.astral.sh/uv/) and, the first time, network access. It checks that:
+
+- everything the encoder writes is valid JSON, fits the published schema, and decodes back to the same bytes;
+- the decoder accepts every document the validator accepts, with every value intact;
+- the decoder rejects every document the validator rejects;
+- all 188 invalid JSONTestSuite files are rejected, and the valid ones agree with the validator.
+
+The decoder is stricter than JSON Schema in five places. The run reports each one it meets, with a count:
+
+| Input | JSON Schema | json.zig |
+| --- | --- | --- |
+| `1.0` or `1e2` in an integer field | Valid integer | `InvalidNumber` |
+| A repeated object key | Allowed by RFC 8259 | `DuplicateKey` |
+| Nesting deeper than 64 | Valid | `DepthLimit` |
+| A `Map` with more than 256 keys | Valid | `MaxItemsExceeded` |
+| A number literal that overflows `f64`, such as `1e400` | Valid number | `OutOfRange` |
+
+Live steps send the example schemas to a real model and decode its replies. They need the provider's CLI, signed in:
+
+```sh
+zig build example-live-codex    # OpenAI strict structured outputs, through Codex
+zig build example-live-claude   # Claude, through the Claude Code CLI
+zig build example-live-gemini   # Gemini, through the Antigravity CLI
+```
+
+---
+
+## Model provider compatibility
+
+By default `writeSchema` stays inside the JSON Schema subset that the strict structured-output modes of Anthropic, OpenAI, and Gemini all accept:
+
+- Tagged unions and optionals are `anyOf` (never `oneOf`), with no `type` or `properties` beside it. Each union arm pins the discriminator with a single-value `enum`, so the arms stay mutually exclusive.
+- Every object is closed (`additionalProperties: false`) and lists all its keys in `required`; a nullable field is a required key that allows `null`.
+- `$ref` has no sibling keywords. A described field that points at a recursive type wraps the reference in a one-branch `anyOf`.
+- `minimum`/`maximum`, `minItems`, and `maxItems` are left out, because Anthropic rejects them with a 400. The limit goes into `description` instead (`"Integer from 0 to 255."`, `"Exactly 3 items."`, `"At most 5 items."`), and decode still enforces it. Set the `SchemaOptions` flags to emit the keywords for OpenAI or Gemini.
+
+Some Zig types have no schema that every provider accepts. These are choices to make in your types:
+
+| Type | Anthropic | OpenAI strict | Gemini |
+| --- | --- | --- | --- |
+| Recursive type (`$defs` cycle) | Rejected | Accepted | Accepted; make the recursive reference nullable |
+| `json.Map(V)` (schema-valued `additionalProperties`) | Rejected | Rejected | Accepted |
+| Root that is not a struct (union, slice, scalar, optional) | Accepted | Rejected: the root must be an object | Not documented |
+| Field with `.required = false` | Accepted, up to 24 per request | Rejected: every key must be required | Accepted |
+
+For a portable schema, wrap a non-struct root in a struct, replace a map with a slice of `{ key, value }` structs, and flatten a tree into a slice whose items name their parent. Anthropic also caps a request at 16 `anyOf` parameters (optionals and unions) on Claude 5.5 and earlier models, and OpenAI caps nesting at 10 levels.
+
+The decoder accepts object keys in any order, so it reads strict tool inputs, which providers may reorder.
 
 ---
 
 ## Testing & Verification
 
 ```sh
-zig build test                  # Run all 6 test suites (unit, map, compile-fail, fuzz, adversarial, fixtures)
-zig build check --summary all   # Run all suites in both Debug and ReleaseSafe (or: just check)
+zig build examples              # Run the example CLI over examples/cases and compare its output
+zig build test                  # Run the examples and every test suite
+zig build check --summary all   # The same in both Debug and ReleaseSafe (or: just check)
 zig build fuzz --summary all    # Run fuzz, adversarial, and map suites in ReleaseSafe (or: just fuzz)
 ```
 

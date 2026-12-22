@@ -1111,18 +1111,19 @@ test "encode declaration order, discriminator first, null omission, error cases"
 // 9. writeSchema: emit_max_items, fixed arrays, $defs/$ref, collision suffixing
 // ============================================================================
 
-test "writeSchema emit_max_items false vs true and fixed arrays always minItems/maxItems" {
+test "writeSchema constraint keywords are opt-in and described in prose by default" {
     const WithArrays = struct {
         pub const json_schema = .{
             .fields = .{
                 .dyn_items = .{ .max_items = 5 },
+                .fixed_arr = .{ .description = "RGB" },
             },
         };
         fixed_arr: [3]u8,
         dyn_items: []const u16,
     };
 
-    // Default (emit_max_items = false): fixed_arr has minItems/maxItems, dyn_items does NOT have maxItems
+    // Default: no constraint keywords anywhere; each limit is stated in the description.
     const s_default = try schemaToSlice(WithArrays, testing.allocator, .{});
     defer testing.allocator.free(s_default);
     var parsed_def = try std.json.parseFromSlice(std.json.Value, testing.allocator, s_default, .{});
@@ -1130,9 +1131,14 @@ test "writeSchema emit_max_items false vs true and fixed arrays always minItems/
     const props_def = parsed_def.value.object.get("properties").?.object;
     const fixed_def = props_def.get("fixed_arr").?.object;
     const dyn_def = props_def.get("dyn_items").?.object;
-    try testing.expectEqual(@as(i64, 3), fixed_def.get("minItems").?.integer);
-    try testing.expectEqual(@as(i64, 3), fixed_def.get("maxItems").?.integer);
+    try testing.expect(fixed_def.get("minItems") == null);
+    try testing.expect(fixed_def.get("maxItems") == null);
+    try testing.expectEqualStrings("RGB. Exactly 3 items.", fixed_def.get("description").?.string);
     try testing.expect(dyn_def.get("maxItems") == null);
+    try testing.expectEqualStrings("At most 5 items.", dyn_def.get("description").?.string);
+    const item_def = fixed_def.get("items").?.object;
+    try testing.expect(item_def.get("minimum") == null);
+    try testing.expectEqualStrings("Integer from 0 to 255.", item_def.get("description").?.string);
     try testing.expectEqual(false, parsed_def.value.object.get("additionalProperties").?.bool);
 
     // emit_max_items = true: dyn_items DOES have maxItems = 5
@@ -1142,6 +1148,90 @@ test "writeSchema emit_max_items false vs true and fixed arrays always minItems/
     defer parsed_emit.deinit();
     const dyn_emit = parsed_emit.value.object.get("properties").?.object.get("dyn_items").?.object;
     try testing.expectEqual(@as(i64, 5), dyn_emit.get("maxItems").?.integer);
+    try testing.expect(dyn_emit.get("description") == null);
+
+    // All keywords on: the exact pre-portable output, with no prose hints.
+    const s_all = try schemaToSlice(WithArrays, testing.allocator, .{ .emit_max_items = true, .emit_integer_bounds = true, .emit_array_lengths = true });
+    defer testing.allocator.free(s_all);
+    try testing.expectEqualStrings(
+        "{\"type\":\"object\",\"properties\":{" ++
+            "\"fixed_arr\":{\"description\":\"RGB\",\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":255},\"minItems\":3,\"maxItems\":3}," ++
+            "\"dyn_items\":{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":65535},\"maxItems\":5}}," ++
+            "\"required\":[\"fixed_arr\",\"dyn_items\"],\"additionalProperties\":false}",
+        s_all,
+    );
+}
+
+test "writeSchema tagged unions use anyOf with single-value enum discriminators" {
+    const Shape = union(enum) {
+        rect: struct { width: f64, height: f64 },
+        circle: struct { radius: f64 },
+    };
+    const Holder = struct {
+        pub const json_schema = .{ .fields = .{ .maybe = .{ .description = "Optional shape" } } };
+        shape: Shape,
+        maybe: ?Shape,
+        count: i64,
+    };
+    const rect = "{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"rect\"]},\"width\":{\"type\":\"number\"},\"height\":{\"type\":\"number\"}},\"required\":[\"type\",\"width\",\"height\"],\"additionalProperties\":false}";
+    const circle = "{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"enum\":[\"circle\"]},\"radius\":{\"type\":\"number\"}},\"required\":[\"type\",\"radius\"],\"additionalProperties\":false}";
+    const s = try schemaToSlice(Holder, testing.allocator, .{});
+    defer testing.allocator.free(s);
+    try testing.expectEqualStrings(
+        "{\"type\":\"object\",\"properties\":{" ++
+            "\"shape\":{\"anyOf\":[" ++ rect ++ "," ++ circle ++ "]}," ++
+            // An optional union shares one anyOf with its arms.
+            "\"maybe\":{\"description\":\"Optional shape\",\"anyOf\":[" ++ rect ++ "," ++ circle ++ ",{\"type\":\"null\"}]}," ++
+            "\"count\":{\"type\":\"integer\"}}," ++
+            "\"required\":[\"shape\",\"maybe\",\"count\"],\"additionalProperties\":false}",
+        s,
+    );
+}
+
+/// Asserts the invariants shared by Anthropic, OpenAI and Gemini strict schema subsets.
+/// `allow_maps` permits schema-valued `additionalProperties`, which `Map(V)` needs and which
+/// only Gemini accepts.
+fn expectPortableSchema(node: std.json.Value, allow_maps: bool) !void {
+    switch (node) {
+        .array => |arr| for (arr.items) |item| try expectPortableSchema(item, allow_maps),
+        .object => |obj| {
+            const banned = [_][]const u8{ "oneOf", "allOf", "not", "const", "minimum", "maximum", "minItems", "maxItems", "nullable" };
+            for (banned) |kw| try testing.expect(obj.get(kw) == null);
+            // Only `$defs` (at the root) may sit next to `$ref`.
+            if (obj.get("$ref") != null) try testing.expectEqual(@as(usize, if (obj.get("$defs") != null) 2 else 1), obj.count());
+            if (obj.get("anyOf") != null) {
+                try testing.expect(obj.get("type") == null);
+                try testing.expect(obj.get("properties") == null);
+            }
+            if (obj.get("properties")) |props| {
+                try testing.expectEqualStrings("object", obj.get("type").?.string);
+                try testing.expectEqual(false, obj.get("additionalProperties").?.bool);
+                var it = props.object.iterator();
+                while (it.next()) |e| try expectPortableSchema(e.value_ptr.*, allow_maps);
+            } else if (obj.get("additionalProperties")) |ap| {
+                try testing.expect(allow_maps);
+                try expectPortableSchema(ap, allow_maps);
+            }
+            inline for (.{ "items", "anyOf" }) |kw| {
+                if (obj.get(kw)) |v| try expectPortableSchema(v, allow_maps);
+            }
+            if (obj.get("$defs")) |defs| {
+                var it = defs.object.iterator();
+                while (it.next()) |e| try expectPortableSchema(e.value_ptr.*, allow_maps);
+            }
+        },
+        else => {},
+    }
+}
+
+test "writeSchema default output stays in the provider-portable subset" {
+    inline for (.{ types.TaggedReport, types.SchemaRecord, types.CustomTagged, types.Node, types.Wide64, types.Expression, types.Left, types.Publication, RefSiblingHolder, DescribedRecursive, CollisionRoot }) |T| {
+        const s = try schemaToSlice(T, testing.allocator, .{});
+        defer testing.allocator.free(s);
+        var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, s, .{});
+        defer parsed.deinit();
+        try expectPortableSchema(parsed.value, false);
+    }
 }
 
 const CollideA = struct {
@@ -1159,6 +1249,19 @@ const CollideB = struct {
 const CollisionRoot = struct {
     a: CollideA.Dup,
     b: CollideB.Dup,
+};
+
+fn GenericTree(comptime Item: type) type {
+    return struct {
+        item: Item,
+        kids: []const @This(),
+    };
+}
+const TreeItem = struct { id: u32 };
+const GenericForest = struct {
+    a: GenericTree(TreeItem),
+    b: GenericTree(u32),
+    c: GenericTree(CollideA.Dup),
 };
 
 const DescribedRecursive = struct {
@@ -1192,18 +1295,23 @@ test "writeSchema $defs/$ref for direct, union, mutual, root recursion, and coll
         const root_obj = parsed.value.object;
         const defs = root_obj.get("$defs").?.object;
         try testing.expect(root_obj.get("$ref") != null);
+        try testing.expectEqual(@as(usize, 2), root_obj.count());
         const def_obj = defs.get("DescribedRecursive").?.object;
         try testing.expectEqualStrings("Recursive root with description", def_obj.get("description").?.string);
     }
 
-    // Sibling description next to $ref on a field referencing a recursive type
+    // A described field referencing a recursive type wraps the bare $ref in a one-branch anyOf
     {
         const s = try schemaToSlice(RefSiblingHolder, testing.allocator, .{});
         defer testing.allocator.free(s);
         var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, s, .{});
         defer parsed.deinit();
         const tree_prop = parsed.value.object.get("properties").?.object.get("tree").?.object;
-        try testing.expect(tree_prop.get("$ref") != null);
+        try testing.expect(tree_prop.get("$ref") == null);
+        const branches = tree_prop.get("anyOf").?.array.items;
+        try testing.expectEqual(@as(usize, 1), branches.len);
+        try testing.expectEqualStrings("#/$defs/DescribedRecursive", branches[0].object.get("$ref").?.string);
+        try testing.expectEqual(@as(usize, 1), branches[0].object.count());
         try testing.expectEqualStrings("Sibling description next to $ref", tree_prop.get("description").?.string);
     }
 
@@ -1225,6 +1333,21 @@ test "writeSchema $defs/$ref for direct, union, mutual, root recursion, and coll
         defer parsed.deinit();
         const defs = parsed.value.object.get("$defs").?.object;
         try testing.expect(defs.count() >= 1);
+    }
+
+    // Generic types are named for the generic and its arguments, not for the last argument alone
+    {
+        const s = try schemaToSlice(GenericForest, testing.allocator, .{});
+        defer testing.allocator.free(s);
+        var parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, s, .{});
+        defer parsed.deinit();
+        const defs = parsed.value.object.get("$defs").?.object;
+        try testing.expect(defs.get("GenericTree_TreeItem") != null);
+        try testing.expect(defs.get("GenericTree_u32") != null);
+        try testing.expect(defs.get("GenericTree_Dup") != null);
+        try testing.expect(defs.get("TreeItem") == null);
+        const props = parsed.value.object.get("properties").?.object;
+        try testing.expectEqualStrings("#/$defs/GenericTree_TreeItem", props.get("a").?.object.get("$ref").?.string);
     }
 
     // Deterministic name collision suffixing (_2)

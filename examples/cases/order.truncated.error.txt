@@ -1,0 +1,1 @@
+invalid: Syntax at byte 58, path .items[0].unit_price

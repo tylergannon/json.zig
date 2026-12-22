@@ -1,0 +1,1 @@
+{"verdict":"accept","confidence":1,"findings":[{"file":"a.zig","line":1,"severity":"note","message":"m","suggestion":null,"fix":"x"}],"summary":"s"}

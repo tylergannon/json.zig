@@ -1,0 +1,15 @@
+{
+  "summary": "Mostly fine.\nOne blocker in the parser — see \"findings\".",
+  "findings": [
+    {
+      "message": "Index can run past the buffer",
+      "severity": "blocker",
+      "line": 212,
+      "file": "src/cursor.zig",
+      "suggestion": "Check len before the read"
+    },
+    { "file": "README.md", "line": 9, "severity": "note", "message": "Typo: \u00e9tat", "suggestion": null }
+  ],
+  "confidence": 0.85,
+  "verdict": "revise"
+}

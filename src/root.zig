@@ -194,3 +194,11 @@ pub fn Codec(comptime T: type) type {
         }
     };
 }
+
+// Pulls the tests written inside the source files into `zig build test-src`. A file's tests
+// only run when a test block of the root file references that file.
+test {
+    _ = encode_mod;
+    _ = @import("number.zig");
+    _ = @import("zmij.zig");
+}
