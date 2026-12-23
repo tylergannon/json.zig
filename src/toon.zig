@@ -42,12 +42,17 @@ pub const Options = struct {
     delimiter: Delimiter = .comma,
     /// Spaces per nesting level. Must be at least 1.
     indent: u8 = 2,
+    /// Write a null field that is not required as `null` instead of leaving it out, as if the
+    /// field were required. Rows then keep the same keys whether or not an optional value is
+    /// set, so a list of such structs stays a table. The output is no longer the TOON form of
+    /// the JSON `Json(T).encode` writes: it has the extra `null` entries.
+    absent_as_null: bool = false,
 };
 
 pub fn encode(comptime T: type, writer: *Writer, value: *const T, options: Options) Error!void {
     std.debug.assert(options.indent >= 1);
     try validate(T, value, 0);
-    var emitter: Emitter = .{ .w = writer, .delim = options.delimiter.byte(), .indent = options.indent };
+    var emitter: Emitter = .{ .w = writer, .delim = options.delimiter.byte(), .indent = options.indent, .fill = options.absent_as_null };
     try emitter.root(T, value);
 }
 
@@ -99,11 +104,12 @@ fn isPlainStruct(comptime T: type) bool {
 
 /// Visits the entries of an object value in the order `Json(T).encode` writes them, calling
 /// `ctx.entry(key, ChildType, child_pointer)`. A null field that is not required is skipped,
-/// as it is in JSON. Stops early, returning false, when `entry` returns false.
-fn forEach(comptime T: type, v: *const T, ctx: anytype) WriterError!bool {
+/// as it is in JSON, unless `fill` is set (`Options.absent_as_null`), when it is visited as a
+/// null. Stops early, returning false, when `entry` returns false.
+fn forEach(comptime T: type, v: *const T, fill: bool, ctx: anytype) WriterError!bool {
     comptime @setEvalBranchQuota(2_000_000);
     switch (@typeInfo(T)) {
-        .optional => |o| return forEach(o.child, &v.*.?, ctx),
+        .optional => |o| return forEach(o.child, &v.*.?, fill, ctx),
         .@"struct" => |s| {
             if (comptime meta.isMap(T)) {
                 for (v.entries) |*e| {
@@ -114,6 +120,8 @@ fn forEach(comptime T: type, v: *const T, ctx: anytype) WriterError!bool {
             const sm = comptime meta.structMeta(T);
             inline for (s.field_names, s.field_types, 0..) |name, F, i| {
                 if (comptime sm.fields[i].required) {
+                    if (!try ctx.entry(name, F, &@field(v.*, name))) return false;
+                } else if (fill) {
                     if (!try ctx.entry(name, F, &@field(v.*, name))) return false;
                 } else if (@field(v.*, name)) |*p| {
                     if (!try ctx.entry(name, @typeInfo(F).optional.child, p)) return false;
@@ -127,7 +135,7 @@ fn forEach(comptime T: type, v: *const T, ctx: anytype) WriterError!bool {
                 inline else => |*payload, tag| {
                     const tag_name: []const u8 = @tagName(tag);
                     if (!try ctx.entry(um.discriminator, []const u8, &tag_name)) return false;
-                    return forEach(@TypeOf(payload.*), payload, ctx);
+                    return forEach(@TypeOf(payload.*), payload, fill, ctx);
                 },
             }
         },
@@ -145,9 +153,9 @@ const Counter = struct {
     }
 };
 
-fn count(comptime T: type, v: *const T) usize {
+fn count(comptime T: type, v: *const T, fill: bool) usize {
     var counter: Counter = .{};
-    _ = forEach(T, v, &counter) catch unreachable;
+    _ = forEach(T, v, fill, &counter) catch unreachable;
     return counter.n;
 }
 
@@ -178,7 +186,7 @@ fn staticRow(comptime T: type) bool {
 /// Spec §9.3: `a` and `b` are both primitives, or both non-empty objects with the same keys
 /// whose values conform pairwise. Arrays and empty objects never conform. Calling it with
 /// `b == a` tells whether a value can be a table row at all.
-fn conforms(comptime A: type, a: *const A, comptime B: type, b: *const B) WriterError!bool {
+fn conforms(comptime A: type, a: *const A, comptime B: type, b: *const B, fill: bool) WriterError!bool {
     const sa = comptime staticKind(A);
     const sb = comptime staticKind(B);
     if (comptime sa != null and sb != null) {
@@ -194,10 +202,10 @@ fn conforms(comptime A: type, a: *const A, comptime B: type, b: *const B) Writer
         .primitive => return true,
         .array => return false,
         .object => {
-            const n = count(A, a);
-            if (n == 0 or n != count(B, b)) return false;
-            var ctx: ConformCtx(B) = .{ .b = b };
-            return forEach(A, a, &ctx);
+            const n = count(A, a, fill);
+            if (n == 0 or n != count(B, b, fill)) return false;
+            var ctx: ConformCtx(B) = .{ .b = b, .fill = fill };
+            return forEach(A, a, fill, &ctx);
         },
     }
 }
@@ -205,10 +213,11 @@ fn conforms(comptime A: type, a: *const A, comptime B: type, b: *const B) Writer
 fn ConformCtx(comptime B: type) type {
     return struct {
         b: *const B,
+        fill: bool,
 
         fn entry(self: *@This(), key: []const u8, comptime C: type, child: *const C) WriterError!bool {
-            var match: MatchCtx(C) = .{ .key = key, .child = child };
-            _ = try forEach(B, self.b, &match);
+            var match: MatchCtx(C) = .{ .key = key, .child = child, .fill = self.fill };
+            _ = try forEach(B, self.b, self.fill, &match);
             return match.ok;
         }
     };
@@ -218,11 +227,12 @@ fn MatchCtx(comptime C: type) type {
     return struct {
         key: []const u8,
         child: *const C,
+        fill: bool,
         ok: bool = false,
 
         fn entry(self: *@This(), key: []const u8, comptime D: type, other: *const D) WriterError!bool {
             if (!std.mem.eql(u8, self.key, key)) return true;
-            self.ok = try conforms(C, self.child, D, other);
+            self.ok = try conforms(C, self.child, D, other, self.fill);
             return false;
         }
     };
@@ -237,13 +247,13 @@ fn allPrimitive(comptime E: type, items: []const E) bool {
 }
 
 /// Spec §9.3 tabular detection for a non-empty array.
-fn isTable(comptime E: type, items: []const E) WriterError!bool {
+fn isTable(comptime E: type, items: []const E, fill: bool) WriterError!bool {
     if (comptime staticKind(E)) |k| {
         if (comptime k != .object) return false;
     }
     if (comptime staticRow(E)) return true;
     for (items) |*item| {
-        if (!try conforms(E, &items[0], E, item)) return false;
+        if (!try conforms(E, &items[0], E, item, fill)) return false;
     }
     return true;
 }
@@ -275,20 +285,21 @@ fn maybeKeyed(comptime T: type) bool {
 }
 
 /// Spec §9.5 keyed tabular detection: at least two entries, every one conforming to the first.
-fn isKeyed(comptime T: type, v: *const T) WriterError!bool {
+fn isKeyed(comptime T: type, v: *const T, fill: bool) WriterError!bool {
     if (comptime !maybeKeyed(T)) return false;
-    if (count(T, v) < 2) return false;
-    var ctx: KeyedCtx(T) = .{ .v = v };
-    return forEach(T, v, &ctx);
+    if (count(T, v, fill) < 2) return false;
+    var ctx: KeyedCtx(T) = .{ .v = v, .fill = fill };
+    return forEach(T, v, fill, &ctx);
 }
 
 fn KeyedCtx(comptime T: type) type {
     return struct {
         v: *const T,
+        fill: bool,
 
         fn entry(self: *@This(), _: []const u8, comptime C: type, child: *const C) WriterError!bool {
-            var first: FirstConformsCtx(C) = .{ .child = child };
-            _ = try forEach(T, self.v, &first);
+            var first: FirstConformsCtx(C) = .{ .child = child, .fill = self.fill };
+            _ = try forEach(T, self.v, self.fill, &first);
             return first.ok;
         }
     };
@@ -297,10 +308,11 @@ fn KeyedCtx(comptime T: type) type {
 fn FirstConformsCtx(comptime C: type) type {
     return struct {
         child: *const C,
+        fill: bool,
         ok: bool = false,
 
         fn entry(self: *@This(), _: []const u8, comptime D: type, first: *const D) WriterError!bool {
-            self.ok = try conforms(D, first, C, self.child);
+            self.ok = try conforms(D, first, C, self.child, self.fill);
             return false;
         }
     };
@@ -380,6 +392,8 @@ const Emitter = struct {
     w: *Writer,
     delim: u8,
     indent: usize,
+    /// `Options.absent_as_null`.
+    fill: bool,
     /// Nothing written yet: the first line gets no newline before it, and the last none after.
     fresh: bool = true,
 
@@ -397,12 +411,12 @@ const Emitter = struct {
                 try self.array(null, Bare(T), bare(T, v), 0, .root);
             },
             .object => {
-                if (try isKeyed(T, v)) {
+                if (try isKeyed(T, v, self.fill)) {
                     self.fresh = false;
                     try self.keyedTable(null, T, v, 0);
                 } else {
                     var ctx: FieldsCtx = .{ .e = self, .depth = 0 };
-                    _ = try forEach(T, v, &ctx);
+                    _ = try forEach(T, v, self.fill, &ctx);
                 }
             },
         }
@@ -420,11 +434,11 @@ const Emitter = struct {
             },
             .array => try self.array(name, Bare(C), bare(C, child), depth, .field),
             .object => {
-                if (try isKeyed(C, child)) return self.keyedTable(name, C, child, depth);
+                if (try isKeyed(C, child, self.fill)) return self.keyedTable(name, C, child, depth);
                 try self.key(name);
                 try self.w.writeByte(':');
                 var ctx: FieldsCtx = .{ .e = self, .depth = depth + 1 };
-                _ = try forEach(C, child, &ctx);
+                _ = try forEach(C, child, self.fill, &ctx);
             },
         }
     }
@@ -471,7 +485,7 @@ const Emitter = struct {
                 if (i != 0) try self.w.writeByte(self.delim);
                 try self.primitive(E, item, false);
             }
-        } else if (position != .item and try isTable(E, items)) {
+        } else if (position != .item and try isTable(E, items, self.fill)) {
             try self.bracket(items.len, false);
             try self.fieldList(E, &items[0]);
             try self.w.writeByte(':');
@@ -506,7 +520,7 @@ const Emitter = struct {
                 // An empty object is the bare `-`. Otherwise the first field shares the line
                 // and stands one level deeper, where the other fields follow it (spec §10).
                 var ctx: ItemCtx = .{ .e = self, .depth = depth + 1 };
-                _ = try forEach(E, item, &ctx);
+                _ = try forEach(E, item, self.fill, &ctx);
             },
         }
     }
@@ -536,7 +550,7 @@ const Emitter = struct {
     fn fieldList(self: *Emitter, comptime F: type, first: *const F) WriterError!void {
         try self.w.writeByte('{');
         var ctx: FieldListCtx = .{ .e = self };
-        _ = try forEach(F, first, &ctx);
+        _ = try forEach(F, first, self.fill, &ctx);
         try self.w.writeByte('}');
     }
 
@@ -562,6 +576,8 @@ const Emitter = struct {
             inline for (s.field_names, s.field_types, 0..) |name, FieldType, i| {
                 if (comptime sm.fields[i].required) {
                     try self.cell(FieldType, &@field(first.*, name), FieldType, &@field(row.*, name), first_cell);
+                } else if (self.fill) {
+                    try self.cell(FieldType, &@field(first.*, name), FieldType, &@field(row.*, name), first_cell);
                 } else if (@field(row.*, name)) |*p| {
                     const C = @typeInfo(FieldType).optional.child;
                     try self.cell(C, &@field(first.*, name).?, C, p, first_cell);
@@ -570,7 +586,7 @@ const Emitter = struct {
             return;
         }
         var ctx: CellsCtx(R) = .{ .e = self, .row = row, .first_cell = first_cell };
-        _ = try forEach(F, first, &ctx);
+        _ = try forEach(F, first, self.fill, &ctx);
     }
 
     fn cell(self: *Emitter, comptime C: type, first: *const C, comptime D: type, value: *const D, first_cell: *bool) WriterError!void {
@@ -588,7 +604,7 @@ const Emitter = struct {
 
             fn entry(self: *@This(), name: []const u8, comptime C: type, first: *const C) WriterError!bool {
                 var found: FoundCtx(C) = .{ .e = self.e, .name = name, .first = first, .first_cell = self.first_cell };
-                _ = try forEach(R, self.row, &found);
+                _ = try forEach(R, self.row, self.e.fill, &found);
                 return true;
             }
         };
@@ -612,12 +628,12 @@ const Emitter = struct {
     /// Spec §9.5: `key[N:]{fields}:` then one `entrykey: cells` row per entry.
     fn keyedTable(self: *Emitter, name: ?[]const u8, comptime T: type, v: *const T, depth: usize) WriterError!void {
         if (name) |n| try self.key(n);
-        try self.bracket(count(T, v), true);
+        try self.bracket(count(T, v, self.fill), true);
         var header: KeyedHeaderCtx = .{ .e = self };
-        _ = try forEach(T, v, &header);
+        _ = try forEach(T, v, self.fill, &header);
         try self.w.writeByte(':');
         var rows: KeyedRowsCtx(T) = .{ .e = self, .v = v, .depth = depth + 1 };
-        _ = try forEach(T, v, &rows);
+        _ = try forEach(T, v, self.fill, &rows);
     }
 
     const KeyedHeaderCtx = struct {
@@ -640,7 +656,7 @@ const Emitter = struct {
                 try self.e.key(name);
                 try self.e.w.writeAll(": ");
                 var row: KeyedRowCtx(C) = .{ .e = self.e, .row = child };
-                _ = try forEach(T, self.v, &row);
+                _ = try forEach(T, self.v, self.e.fill, &row);
                 return true;
             }
         };

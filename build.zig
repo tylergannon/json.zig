@@ -10,13 +10,15 @@ const test_suites = .{
 
 /// Example types that have `<name>.json`, `<name>.canonical.json` and `<name>.schema.json`
 /// in examples/cases.
-const example_types = .{ "review", "drawing", "order", "tree", "env", "issues", "fleet", "crew" };
+const example_types = .{ "review", "drawing", "order", "tree", "env", "issues", "fleet", "crew", "sessions" };
 
 /// TOON cases: type name, input file, arguments after it, and the file holding the expected
 /// output, all in examples/cases. Every type in `example_types` also has `<name>.toon`.
 const example_toon_cases = .{
     .{ "fleet", "fleet.mixed.json", &[_][]const u8{}, "fleet.mixed.toon" },
     .{ "crew", "crew.uneven.json", &[_][]const u8{}, "crew.uneven.toon" },
+    .{ "crew", "crew.uneven.json", &[_][]const u8{"--absent-null"}, "crew.uneven.absent-null.toon" },
+    .{ "sessions", "sessions.json", &[_][]const u8{"--absent-null"}, "sessions.absent-null.toon" },
     .{ "issues", "issues.json", &[_][]const u8{ "--delimiter", "pipe", "--indent", "4" }, "issues.pipe.toon" },
     .{ "order", "order.json", &[_][]const u8{ "--delimiter", "tab" }, "order.tab.toon" },
 };

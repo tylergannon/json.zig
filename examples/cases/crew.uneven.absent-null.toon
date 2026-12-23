@@ -1,0 +1,15 @@
+members[3]:
+  - name: Ada
+    callsign: Lark
+    home: null
+  - name: Grace
+    callsign: null
+    home:
+      x: 3
+      y: 4
+  - name: Linus
+    callsign: null
+    home: null
+by_role[2:]{name,callsign,home}:
+  pilot: Ada,Lark,null
+  engineer: Grace,null,null
