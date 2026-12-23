@@ -1,0 +1,31 @@
+sessions[6]:
+  - id: session_008445da6a8c0ab2
+    state: closed
+    release: archived
+    effort: high
+    started_ms: 1766400000000
+    closed_ms: 1766403600000
+  - id: session_1f3b9c0e77a2d410
+    state: open
+    release: current
+    started_ms: 1766410000000
+  - id: session_5a6e21c4b9d0f833
+    state: closed
+    release: archived
+    started_ms: 1766420000000
+    closed_ms: 1766420900000
+  - id: session_9d02ab47e1c35f66
+    state: open
+    release: current
+    effort: low
+    started_ms: 1766430000000
+  - id: session_c7714e09a2b8d355
+    state: closed
+    release: current
+    effort: medium
+    started_ms: 1766440000000
+    closed_ms: 1766447200000
+  - id: session_e4b0f2d6913c7a08
+    state: open
+    release: current
+    started_ms: 1766450000000

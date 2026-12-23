@@ -122,6 +122,24 @@ pub const Crew = struct {
     by_role: codec.Map(Member),
 };
 
+/// A list whose rows leave out what they do not have: an open session has no `closed_ms`, and
+/// `effort` is not always set. Written as it is, the rows have different keys, so TOON cannot
+/// make a table of them. With `ToonOptions.absent_as_null` every row has every key.
+pub const Sessions = struct {
+    pub const Session = struct {
+        pub const json_schema = .{ .require_nullable_fields = false };
+
+        id: []const u8,
+        state: enum { open, closed },
+        release: []const u8,
+        effort: ?enum { low, medium, high },
+        started_ms: u64,
+        closed_ms: ?u64,
+    };
+
+    sessions: []const Session,
+};
+
 /// Shapes with no fields of their own. The proof harness uses them to run arbitrary JSON
 /// documents, such as the JSONTestSuite corpus, through the decoder.
 pub const Strings = []const []const u8;
@@ -144,6 +162,7 @@ pub const all = [_]Entry{
     .{ .name = "issues", .Type = Issues, .portable = true },
     .{ .name = "fleet", .Type = Fleet, .portable = false },
     .{ .name = "crew", .Type = Crew, .portable = false },
+    .{ .name = "sessions", .Type = Sessions, .portable = false },
     .{ .name = "strings", .Type = Strings, .portable = false },
     .{ .name = "numbers", .Type = Numbers, .portable = false },
     .{ .name = "integers", .Type = Integers, .portable = false },

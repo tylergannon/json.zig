@@ -44,7 +44,9 @@ TYPES = GENERATED + ["env", "fleet", "strings", "numbers", "integers", "flags", 
 # Judged in the toon phase only. `crew` has fields that are not required: its JSON round trip
 # writes a null there as an absent key, which the accept and reject phases would report as a
 # changed value. The toon phase compares our TOON with our own JSON, so it is unaffected.
-TOON_TYPES = TYPES + ["crew"]
+TOON_TYPES = TYPES + ["crew", "sessions"]
+# Judged a second time with `--absent-null`, which only changes fields that are not required.
+ABSENT_NULL_TYPES = ["crew", "sessions"]
 
 JTS_COMMIT = "1ef36fa01286573e846ac449e8683f8833c5b26a"
 JTS_URL = f"https://codeload.github.com/nst/JSONTestSuite/tar.gz/{JTS_COMMIT}"
@@ -551,12 +553,16 @@ class Prover:
                 lines += self.run("generate", t, str(self.cases), str(self.seed)).split("\n")[:-1]
             lines += [self.write(self.make(self.schemas[t], self.schemas[t])) for _ in range(self.cases)]
             lines += [self.write(self.alike(self.make(self.schemas[t], self.schemas[t]))) for _ in range(self.cases)]
-            for delimiter, indent in TOON_OPTIONS:
-                results = self.batch(t, lines, "--toon", "--delimiter", delimiter, "--indent", str(indent))
+            runs = [(d, i, False) for d, i in TOON_OPTIONS]
+            if t in ABSENT_NULL_TYPES:
+                runs += [(d, i, True) for d, i in TOON_OPTIONS]
+            for delimiter, indent, absent_null in runs:
+                extra = ["--absent-null"] if absent_null else []
+                results = self.batch(t, lines, "--toon", "--delimiter", delimiter, "--indent", str(indent), *extra)
                 # Lines the JSON decoder rejects are the `accept` phase's business, not this one's.
                 cases = [rest for verdict, rest in results if verdict == "ok"]
                 p = subprocess.run(
-                    ["node", judge, package, delimiter, str(indent)],
+                    ["node", judge, package, delimiter, str(indent)] + (["absent-null"] if absent_null else []),
                     input=("\n".join(cases) + "\n").encode("utf-8"), capture_output=True,
                 )
                 if p.returncode != 0:
@@ -566,6 +572,7 @@ class Prover:
                     raise RuntimeError(f"toon judge: sent {len(cases)} cases, got {len(verdicts)} verdicts")
                 for case, verdict in zip(cases, verdicts):
                     counts["cases"] += 1
+                    counts["absent as null"] += absent_null
                     document, text = case.split("\t", 1)
                     ours = json.loads(text)
                     counts["tables"] += bool(re.search(r"\[[0-9]+[\t|]?\]\{", ours))
@@ -619,6 +626,8 @@ def main():
     print(f"toon    {c['cases']} TOON documents ({c['tables']} with a table, {c['keyed tables']} with a keyed table, "
           f"{c['lists']} with a list): {TOON_PACKAGE} {version} decodes each to the value in our JSON "
           f"and encodes that value to the same bytes, but for the differences listed below")
+    print(f"        {c['absent as null']} of them written with --absent-null: it decodes each to our JSON plus a "
+          f"null for every key left out, and encodes what it decoded to the same bytes")
 
     if p.toon_excused:
         print("\ndifferent from the reference TOON encoder on purpose (same value, different bytes):")

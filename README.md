@@ -215,7 +215,7 @@ items[3]{number,title,state,author}:
 next[3]: issues view 212,issues list --state closed,issues --help
 ```
 
-The specification fixes the layout from the shape of the data, so there is nothing to configure beyond the delimiter and the indentation:
+The specification fixes the layout from the shape of the data, so there is little to configure: the delimiter, the indentation, and [whether fields that are left out are written as `null`](#rows-that-leave-fields-out):
 
 | Value | Layout |
 | --- | --- |
@@ -225,6 +225,30 @@ The specification fixes the layout from the shape of the data, so there is nothi
 | Any other slice | List: one `- ` item per element |
 
 Where the Zig type settles the layout, the choice is made at compile time. Where it does not, the encoder compares the values first: a slice of structs with an optional struct field, a field marked not required, a tagged union, or a `Map` is a table only while every element has the same keys. [`fleet.toon`](examples/cases/fleet.toon) and [`fleet.mixed.toon`](examples/cases/fleet.mixed.toon) show the same type both ways.
+
+### Rows that leave fields out
+
+A field marked not required is left out when it is null, in TOON as in JSON. Rows that leave out different fields have different keys, so they are a list, not a table. Set `absent_as_null` to write those fields as `null`: every row then has every key and the slice stays a table.
+
+```zig
+try codec.Toon(Sessions).encodeWithOptions(writer, sessions, .{ .absent_as_null = true });
+```
+
+For [`examples/cases/sessions.json`](examples/cases/sessions.json), where open sessions have no `closed_ms` and `effort` is not always set, `zig build example -- toon sessions examples/cases/sessions.json --absent-null` prints:
+
+```
+sessions[6]{id,state,release,effort,started_ms,closed_ms}:
+  session_008445da6a8c0ab2,closed,archived,high,1766400000000,1766403600000
+  session_1f3b9c0e77a2d410,open,current,null,1766410000000,null
+  session_5a6e21c4b9d0f833,closed,archived,null,1766420000000,1766420900000
+  session_9d02ab47e1c35f66,open,current,low,1766430000000,null
+  session_c7714e09a2b8d355,closed,current,medium,1766440000000,1766447200000
+  session_e4b0f2d6913c7a08,open,current,null,1766450000000,null
+```
+
+That is 479 bytes. Without the option the same value is the 760-byte list in [`sessions.toon`](examples/cases/sessions.toon), and its JSON is 726 bytes.
+
+The option is off by default because the output is then no longer the TOON form of the JSON: it has a `null` where the JSON has no key. It only fills in primitives. An optional struct field that is null in some rows and set in others still makes a list, since a `null` and an object cannot share a column; [`crew.uneven.absent-null.toon`](examples/cases/crew.uneven.absent-null.toon) shows that.
 
 `encode` checks the whole value before it writes, with the limits the JSON encoder has: `error.NonFinite`, `error.InvalidText`, `error.DepthLimit`, `error.DuplicateKey`, and `error.MaxItemsExceeded`. The output has no trailing newline.
 
