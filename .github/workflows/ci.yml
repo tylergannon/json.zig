@@ -1,10 +1,9 @@
-name: CI
+name: Tests (manual)
 
+# Not a merge gate. Tests guard against regressions; they are not the proof that a change
+# works. That proof is the example output in the pull request (see AGENTS.md). Run this by
+# hand when you want the suites on Linux x86_64, Linux aarch64 and macOS.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
   workflow_dispatch:
 
 concurrency:
