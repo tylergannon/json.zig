@@ -1,0 +1,8 @@
+name: badge
+shape:
+  type: circle
+  radius: 2.5
+outline:
+  type: rect
+  width: 6
+  height: 4

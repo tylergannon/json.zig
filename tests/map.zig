@@ -1,7 +1,7 @@
 //! `Map(V)` unit, encode-bounds, UAF diagnostic, adversarial & fuzz tests.
 const std = @import("std");
 const testing = std.testing;
-const codec = @import("json");
+const codec = @import("codec");
 
 const CountingAllocator = struct {
     backing: std.mem.Allocator,
@@ -136,14 +136,14 @@ fn expectDiagUntouched(d: codec.Diagnostic, storage: []const codec.Segment) !voi
 fn encodeToSlice(comptime T: type, allocator: std.mem.Allocator, value: T) ![]u8 {
     var out = std.Io.Writer.Allocating.init(allocator);
     errdefer out.deinit();
-    try codec.Codec(T).encode(&out.writer, value);
+    try codec.Json(T).encode(&out.writer, value);
     return try out.toOwnedSlice();
 }
 
 fn schemaToSlice(comptime T: type, allocator: std.mem.Allocator, options: codec.SchemaOptions) ![]u8 {
     var out = std.Io.Writer.Allocating.init(allocator);
     errdefer out.deinit();
-    try codec.Codec(T).writeSchema(&out.writer, options);
+    try codec.Json(T).writeSchema(&out.writer, options);
     return try out.toOwnedSlice();
 }
 
@@ -153,7 +153,7 @@ fn schemaToSlice(comptime T: type, allocator: std.mem.Allocator, options: codec.
 
 test "map: empty map performs zero result allocations and round-trips" {
     const M = codec.Map(u32);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
     var ws = C.Workspace.init(testing.allocator);
     defer ws.deinit();
 
@@ -171,7 +171,7 @@ test "map: empty map performs zero result allocations and round-trips" {
 
 test "map: scalars, escapes, unicode, empty key, long key, single-block & poison isolation" {
     const M = codec.Map([]const u8);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
 
     // Build a key > 4 KiB to prove map keys do not rely on struct name_buf.
     const long_key = try testing.allocator.alloc(u8, 4500);
@@ -244,7 +244,7 @@ test "map: nullable, ZST, enum, and high-alignment (32/64) value types" {
     // Nullable values
     {
         const M = codec.Map(?i32);
-        const C = codec.Codec(M);
+        const C = codec.Json(M);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -264,7 +264,7 @@ test "map: nullable, ZST, enum, and high-alignment (32/64) value types" {
     {
         const Empty = struct {};
         const M = codec.Map(Empty);
-        const C = codec.Codec(M);
+        const C = codec.Json(M);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -284,7 +284,7 @@ test "map: nullable, ZST, enum, and high-alignment (32/64) value types" {
     {
         const Aligned64 = struct { x: u64 align(64) };
         const M = codec.Map(Aligned64);
-        const C = codec.Codec(M);
+        const C = codec.Json(M);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -301,7 +301,7 @@ test "map: nullable, ZST, enum, and high-alignment (32/64) value types" {
 
 test "map: FixedWorkspace succeeds when sized and fails with PlanFull without touching Diagnostic" {
     const M = codec.Map(u32);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -332,7 +332,7 @@ test "map: nested Map(Map), slice of maps, array of maps, union with map arm, an
     // Nested Map(Map(u32))
     {
         const M = codec.Map(codec.Map(u32));
-        const C = codec.Codec(M);
+        const C = codec.Json(M);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -349,7 +349,7 @@ test "map: nested Map(Map), slice of maps, array of maps, union with map arm, an
             list: []const codec.Map(u32),
             pair: [2]codec.Map(bool),
         };
-        const C = codec.Codec(Holder);
+        const C = codec.Json(Holder);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -377,7 +377,7 @@ test "map: nested Map(Map), slice of maps, array of maps, union with map arm, an
             fixed: struct { n: u32 },
             mapped: struct { attrs: codec.Map([]const u8) },
         };
-        const C = codec.Codec(U);
+        const C = codec.Json(U);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -403,7 +403,7 @@ test "map: nested Map(Map), slice of maps, array of maps, union with map arm, an
             label: []const u8,
             children: codec.Map(Self),
         };
-        const C = codec.Codec(TreeNode);
+        const C = codec.Json(TreeNode);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -428,7 +428,7 @@ test "map: nested Map(Map), slice of maps, array of maps, union with map arm, an
 
 test "map: duplicate keys (plain, escaped, unicode surrogate, empty) rejected with exact offset and index path" {
     const M = codec.Map(u32);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
     var ws = C.Workspace.init(testing.allocator);
     defer ws.deinit();
 
@@ -464,7 +464,7 @@ test "map: duplicate keys (plain, escaped, unicode surrogate, empty) rejected wi
 
 test "map: exact max_entries (256) succeeds; 257 fails MaxItemsExceeded; 256+trailing comma fails Syntax" {
     const M = codec.Map(u32);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
     var ws = C.Workspace.init(testing.allocator);
     defer ws.deinit();
 
@@ -552,7 +552,7 @@ test "map: UAF-free Diagnostic survives result-block errdefer poisoning across P
     const Outer = struct {
         models: codec.Map(Inner),
     };
-    const C = codec.Codec(Outer);
+    const C = codec.Json(Outer);
 
     // Case A: Pass-2 DuplicateKey inside struct-nested map.
     {
@@ -634,7 +634,7 @@ test "map: UAF-free Diagnostic survives result-block errdefer poisoning across P
     // Case C: Truncated Diagnostic.storage on nested Map(Map(u32)) Pass-2 DuplicateKey.
     {
         const Nested = codec.Map(codec.Map(u32));
-        const NC = codec.Codec(Nested);
+        const NC = codec.Json(Nested);
         var poison = PoisoningAllocator{ .backing = testing.allocator };
         var ws = NC.Workspace.init(testing.allocator);
         defer ws.deinit();
@@ -661,7 +661,7 @@ test "map: UAF-free Diagnostic survives result-block errdefer poisoning across P
 
 test "map: encode rejects DuplicateKey, MaxItemsExceeded, InvalidText, NonFinite, and DepthLimit" {
     const M = codec.Map(u32);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
 
     // DuplicateKey (adjacent, non-adjacent, empty)
     {
@@ -711,7 +711,7 @@ test "map: encode rejects DuplicateKey, MaxItemsExceeded, InvalidText, NonFinite
         var w = std.Io.Writer.fixed(&buf);
         try testing.expectError(
             error.NonFinite,
-            codec.Codec(MF).encode(&w, .{ .entries = &.{.{ .key = "nan", .value = std.math.nan(f64) }} }),
+            codec.Json(MF).encode(&w, .{ .entries = &.{.{ .key = "nan", .value = std.math.nan(f64) }} }),
         );
     }
 
@@ -732,7 +732,7 @@ test "map: encode rejects DuplicateKey, MaxItemsExceeded, InvalidText, NonFinite
         }
         var out = std.Io.Writer.Allocating.init(testing.allocator);
         defer out.deinit();
-        try testing.expectError(error.DepthLimit, codec.Codec(Rec).encode(&out.writer, nodes[0]));
+        try testing.expectError(error.DepthLimit, codec.Json(Rec).encode(&out.writer, nodes[0]));
     }
 }
 
@@ -803,7 +803,7 @@ test "map: schema emits exact additionalProperties for root, optional, nested, a
 
 test "map: adversarial malformed inputs return clean WireErrors with 0 leaks" {
     const M = codec.Map(u32);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
     var ws = C.Workspace.init(testing.allocator);
     defer ws.deinit();
 
@@ -839,7 +839,7 @@ test "map: 10,000-deep recursive map nesting bomb returns DepthLimit without tou
         const Self = @This();
         m: codec.Map(Self),
     };
-    const C = codec.Codec(Rec);
+    const C = codec.Json(Rec);
     var ws = C.Workspace.init(testing.allocator);
     defer ws.deinit();
 
@@ -859,7 +859,7 @@ test "map: 10,000-deep recursive map nesting bomb returns DepthLimit without tou
 
 test "map: OOM fault injection on result and scratch allocators leaks zero bytes and leaves Diagnostic untouched" {
     const M = codec.Map(codec.Map([]const u8));
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
     const input = "{\"a\":{\"k1\":\"v1\",\"k2\":\"v2\"},\"b\":{\"k3\":\"v3\"}}";
 
     // Result allocator OOM at alloc 0
@@ -893,7 +893,7 @@ test "map: randomized round-trip & mutation fuzzing (200 seeds)" {
         pub const json_schema = .{ .require_nullable_fields = false };
     };
     const Root = codec.Map(Val);
-    const C = codec.Codec(Root);
+    const C = codec.Json(Root);
 
     var ws = C.Workspace.init(testing.allocator);
     defer ws.deinit();
@@ -1006,7 +1006,7 @@ test "map: randomized round-trip & mutation fuzzing (200 seeds)" {
 
 test "codec.Map: EncodeOptions validate_utf8 applies to keys and values while keeping structural guards" {
     const M = codec.Map([]const u8);
-    const C = codec.Codec(M);
+    const C = codec.Json(M);
 
     // Default (validate_utf8 = true) rejects invalid UTF-8 in key or value.
     const bad_key: M = .{ .entries = &.{.{ .key = "k\xff\x01", .value = "ok" }} };

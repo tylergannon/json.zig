@@ -1,0 +1,11 @@
+{
+  "members": [
+    { "name": "Ada", "callsign": "Lark", "home": { "x": 1, "y": 2 } },
+    { "name": "Grace", "callsign": "Wren", "home": { "x": 3, "y": 4 } }
+  ],
+  "by_role": {
+    "pilot": { "name": "Ada", "callsign": "Lark" },
+    "engineer": { "name": "Grace", "callsign": "Wren" },
+    "first-mate": { "name": "Linus", "callsign": "7" }
+  }
+}

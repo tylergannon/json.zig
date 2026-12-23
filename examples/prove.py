@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Check json.zig against implementations it did not write.
+"""Check codec.zig against implementations it did not write.
 
     zig build prove
-    uv run --with jsonschema examples/prove.py <path to json-example> [--cases N] [--seed S]
+    uv run --with jsonschema examples/prove.py <path to codec-example> [--cases N] [--seed S]
 
 The judges are the `jsonschema` package (a third-party JSON Schema validator), Python's own
-JSON parser, and the JSONTestSuite corpus. Four questions, each over many inputs:
+JSON parser, the JSONTestSuite corpus, and `@toon-format/toon`, the reference TOON
+implementation (run with Node; fetched with npm the first time). Five questions, each over
+many inputs:
 
   encode    Is everything the encoder writes valid JSON that fits the schema we publish, and
             does decoding it give the same value back?
@@ -14,9 +16,13 @@ JSON parser, and the JSONTestSuite corpus. Four questions, each over many inputs
   reject    Does the decoder reject every document the validator says does not fit?
   corpus    Does the decoder reject all of JSONTestSuite's invalid JSON, and agree with the
             validator on the valid files?
+  toon      Does the reference TOON decoder read everything the TOON encoder writes back to
+            the value our JSON encoder writes, and does the reference TOON encoder write that
+            value byte for byte the same way?
 
 A disagreement fails the run unless it falls under a rule in KNOWN, which lists the places
-where json.zig is deliberately stricter than JSON Schema. Each rule is reported with a count.
+where codec.zig is deliberately stricter than JSON Schema, or under TOON_KNOWN, which lists
+where its TOON differs from the reference encoder's. Each rule is reported with a count.
 """
 
 import argparse
@@ -24,6 +30,7 @@ import io
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import tarfile
@@ -32,15 +39,24 @@ from collections import Counter
 
 import jsonschema
 
-GENERATED = ["review", "drawing", "order", "tree"]  # `generate` has no notion of maps
-TYPES = GENERATED + ["env", "strings", "numbers", "integers", "flags", "grid", "dict"]
+GENERATED = ["review", "drawing", "order", "tree", "issues"]  # `generate` has no notion of maps
+TYPES = GENERATED + ["env", "fleet", "strings", "numbers", "integers", "flags", "grid", "dict"]
+# Judged in the toon phase only. `crew` has fields that are not required: its JSON round trip
+# writes a null there as an absent key, which the accept and reject phases would report as a
+# changed value. The toon phase compares our TOON with our own JSON, so it is unaffected.
+TOON_TYPES = TYPES + ["crew"]
 
 JTS_COMMIT = "1ef36fa01286573e846ac449e8683f8833c5b26a"
 JTS_URL = f"https://codeload.github.com/nst/JSONTestSuite/tar.gz/{JTS_COMMIT}"
 JTS_FILES = 318
 
-MAX_DEPTH = 64  # json.max_depth
-MAX_MAP_ENTRIES = 256  # json.Map(V).max_entries
+TOON_PACKAGE = "@toon-format/toon"
+TOON_VERSION = "4.4.0"  # the release for TOON specification 4.4, codec.toon_spec_version
+# Each batch of documents is encoded and judged once per entry: delimiter, indent.
+TOON_OPTIONS = [("comma", 2), ("tab", 2), ("pipe", 4)]
+
+MAX_DEPTH = 64  # codec.max_depth
+MAX_MAP_ENTRIES = 256  # codec.Map(V).max_entries
 
 
 class DuplicateKey(ValueError):
@@ -101,7 +117,7 @@ def walk(v):
             yield from walk(x)
 
 
-# --- places where json.zig is deliberately stricter than JSON Schema -------------------------
+# --- places where codec.zig is deliberately stricter than JSON Schema -------------------------
 #
 # Each rule: (name, why, predicate(schema, value, source text or None)). A document the
 # validator accepts and the decoder rejects is excused only when a predicate matches.
@@ -133,9 +149,62 @@ KNOWN = [
         "JSON Schema counts 1.0 as an integer; an integer field only takes integer syntax",
         whole_number_written_as_float,
     ),
-    ("nested deeper than 64", "json.max_depth", nested_too_deep),
-    ("map with more than 256 keys", "json.Map(V).max_entries", map_too_large),
+    ("nested deeper than 64", "codec.max_depth", nested_too_deep),
+    ("map with more than 256 keys", "codec.Map(V).max_entries", map_too_large),
     ("number outside f64", "a float field rejects a literal that overflows f64", number_outside_f64),
+]
+
+
+# --- places where our TOON differs from the reference encoder's -----------------------------
+#
+# Each rule: (name, why, predicate(our TOON, the reference encoder's TOON, our JSON)). Both
+# decode to the same value in the reference decoder; a rule excuses only the difference in bytes.
+
+LONG_INTEGER = re.compile(r"-?[0-9]{16,}")
+
+
+def integer_past_2_53(ours, reference, document):
+    """The texts are the same once every long integer is rounded to the nearest f64."""
+    def rounded(text):
+        return LONG_INTEGER.sub(lambda m: repr(float(m.group())), text)
+    return rounded(ours) == rounded(reference)
+
+
+INDEX_KEY = re.compile(r"0|[1-9][0-9]{0,9}")
+
+
+def javascript_reorders_keys(ours, reference, document):
+    """Some object in our JSON has its keys in an order a JavaScript object cannot hold:
+    keys that are array indices come first there, in ascending order."""
+    found = []
+
+    def is_index(k):
+        return INDEX_KEY.fullmatch(k) is not None and int(k) < 2**32 - 1
+
+    def check(pairs):
+        keys = [k for k, _ in pairs]
+        hoisted = sorted((k for k in keys if is_index(k)), key=int) + [k for k in keys if not is_index(k)]
+        if hoisted != keys:
+            found.append(keys)
+        return dict(pairs)
+
+    json.loads(document, object_pairs_hook=check)
+    return bool(found)
+
+
+TOON_KNOWN = [
+    (
+        "keys JavaScript reorders",
+        "the reference implementation reads our JSON into JavaScript objects, which move keys "
+        'like "42" ahead of the others; we keep the order of the value',
+        javascript_reorders_keys,
+    ),
+    (
+        "integer past 2^53 written exactly",
+        "the reference implementation holds numbers as f64 and rounds them; "
+        "an integer field keeps every digit",
+        integer_past_2_53,
+    ),
 ]
 
 
@@ -147,9 +216,10 @@ class Prover:
         self.seed = seed
         self.failures = []
         self.excused = Counter()
+        self.toon_excused = Counter()
         self.schemas = {}
         self.validators = {}
-        for t in TYPES:
+        for t in TOON_TYPES:
             loose = json.loads(self.run("schema", t))
             strict = json.loads(self.run("schema", t, "--keywords"))
             for s in (loose, strict):
@@ -162,11 +232,11 @@ class Prover:
     def run(self, *args, stdin=None):
         p = subprocess.run([self.exe, *args], input=stdin, capture_output=True)
         if p.returncode != 0:
-            raise RuntimeError(f"json-example {' '.join(args)} exited {p.returncode}: {p.stderr[:300]!r}")
+            raise RuntimeError(f"codec-example {' '.join(args)} exited {p.returncode}: {p.stderr[:300]!r}")
         return p.stdout.decode("utf-8")
 
-    def batch(self, t, lines):
-        out = self.run("batch", t, stdin=("\n".join(lines) + "\n").encode("utf-8"))
+    def batch(self, t, lines, *options):
+        out = self.run("batch", t, *options, stdin=("\n".join(lines) + "\n").encode("utf-8"))
         results = [line.split("\t", 1) for line in out.split("\n")[:-1]]
         if len(results) != len(lines):
             raise RuntimeError(f"batch {t}: sent {len(lines)} documents, got {len(results)} results")
@@ -215,6 +285,11 @@ class Prover:
         "", "a", "plain text", "café", "東京", "🚲 ride", 'quote " inside', "back\\slash",
         "line\nbreak", "tab\there", "nul\u0000byte", "\u2028separator", "/slash", "\u007f",
         "é" * 40, "x" * 300, "\ud83d\ude00".encode("utf-16", "surrogatepass").decode("utf-16"),
+        # Strings TOON must quote, and near misses it must not (specification §7.2, §7.3).
+        "true", "false", "null", "True", "42", "-3.14", "05", "+1", "1e-6", "1E5", "0x10", "1.", ".5",
+        "1_000", "-", "-x", "# heading", "a#b", " lead", "trail ", "\ttab lead", "a:b", "a, b", "a|b",
+        "[x]", "{x}", "]", "\ufeffbom", "under_score", "dotted.key", "has-hyphen", "9lives", "back\rreturn",
+        "\u000bvertical", "\u001funit",
     ]
     FLOATS = [0.0, -0.0, 1.5, -2.25, 0.1, 1e-7, 123456.789, 1e21, 1.7976931348623157e308, 5e-324, 2.5e-310]
 
@@ -253,6 +328,9 @@ class Prover:
             if "properties" in schema:
                 names = list(schema["properties"])
                 r.shuffle(names)  # the decoder must not care about key order
+                required = schema.get("required", names)
+                # A key that is not required is left out half the time.
+                names = [n for n in names if n in required or r.random() < 0.5]
                 return {n: self.make(schema["properties"][n], root, level + 1) for n in names}
             keys = r.sample(self.STRINGS + ["HOME", "PATH", "k1", "k2"], r.randint(0, 6))
             return {k: self.make(schema["additionalProperties"], root, level + 1) for k in keys}
@@ -378,7 +456,7 @@ class Prover:
                 value = parse(data.decode("utf-8"))
                 parsed = True
             except DuplicateKey:
-                # RFC 8259 allows a repeated key; json.zig rejects it for every type.
+                # RFC 8259 allows a repeated key; codec.zig rejects it for every type.
                 value, parsed, repeated_key = parse(data.decode("utf-8"), duplicates=True), True, True
             except (ValueError, RecursionError):
                 value, parsed = None, False
@@ -421,6 +499,97 @@ class Prover:
         return counts
 
 
+    # --- toon -----------------------------------------------------------------------------
+
+    def toon_package(self, cache):
+        """The reference implementation, installed once into the cache directory."""
+        prefix = os.path.join(cache, "toon")
+        package = os.path.join(prefix, "node_modules", *TOON_PACKAGE.split("/"))
+        installed = None
+        if os.path.exists(os.path.join(package, "package.json")):
+            with open(os.path.join(package, "package.json")) as f:
+                installed = json.load(f)["version"]
+        if installed != TOON_VERSION:
+            os.makedirs(prefix, exist_ok=True)
+            subprocess.run(
+                ["npm", "install", "--silent", "--no-audit", "--no-fund", "--prefix", prefix,
+                 f"{TOON_PACKAGE}@{TOON_VERSION}"],
+                check=True,
+            )
+        return package
+
+    def alike(self, value):
+        """A copy of `value` in which, at random, the members of an array or object are made
+        the same shape: all null or all objects, with the keys of the first in shuffled order.
+        Random values are rarely alike by chance, and tables are only for values that are."""
+        r = self.rng
+        if isinstance(value, list):
+            members = [self.alike(x) for x in value]
+        elif isinstance(value, dict):
+            members = [self.alike(x) for x in value.values()]
+        else:
+            return value
+        first = members[0] if members else None
+        if (first is None or isinstance(first, dict)) and r.random() < 0.5:
+            for i, m in enumerate(members):
+                if first is None or not isinstance(m, dict) or m.keys() != first.keys():
+                    m = json.loads(json.dumps(first))
+                if isinstance(m, dict):
+                    keys = list(m)
+                    r.shuffle(keys)
+                    m = {k: m[k] for k in keys}
+                members[i] = m
+        return members if isinstance(value, list) else dict(zip(value, members))
+
+    def toon(self, cache):
+        judge = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toon_judge.mjs")
+        package = self.toon_package(cache)
+        counts = Counter()
+        for t in TOON_TYPES:
+            lines = []
+            if t in GENERATED:
+                lines += self.run("generate", t, str(self.cases), str(self.seed)).split("\n")[:-1]
+            lines += [self.write(self.make(self.schemas[t], self.schemas[t])) for _ in range(self.cases)]
+            lines += [self.write(self.alike(self.make(self.schemas[t], self.schemas[t]))) for _ in range(self.cases)]
+            for delimiter, indent in TOON_OPTIONS:
+                results = self.batch(t, lines, "--toon", "--delimiter", delimiter, "--indent", str(indent))
+                # Lines the JSON decoder rejects are the `accept` phase's business, not this one's.
+                cases = [rest for verdict, rest in results if verdict == "ok"]
+                p = subprocess.run(
+                    ["node", judge, package, delimiter, str(indent)],
+                    input=("\n".join(cases) + "\n").encode("utf-8"), capture_output=True,
+                )
+                if p.returncode != 0:
+                    raise RuntimeError(f"toon judge exited {p.returncode}: {p.stderr[:400]!r}")
+                verdicts = p.stdout.decode("utf-8").split("\n")[:-1]
+                if len(verdicts) != len(cases):
+                    raise RuntimeError(f"toon judge: sent {len(cases)} cases, got {len(verdicts)} verdicts")
+                for case, verdict in zip(cases, verdicts):
+                    counts["cases"] += 1
+                    document, text = case.split("\t", 1)
+                    ours = json.loads(text)
+                    counts["tables"] += bool(re.search(r"\[[0-9]+[\t|]?\]\{", ours))
+                    counts["keyed tables"] += bool(re.search(r"\[[0-9]+:[\t|]?\]\{", ours))
+                    counts["lists"] += bool(re.search(r"^ *- ", ours, re.M))
+                    if verdict == "ok":
+                        continue
+                    kind, _, detail = verdict.partition("\t")
+                    shown = f"{document}\n      our TOON ({delimiter}, indent {indent}): {text}"
+                    if kind == "decode-error":
+                        self.fail("toon", t, f"reference decoder rejects our TOON ({detail[:160]})", shown)
+                    elif kind == "decode-differs":
+                        self.fail("toon", t, f"reference decoder reads a different value: {detail[:200]}", shown)
+                    else:
+                        reference = json.loads(detail)
+                        for name, _, predicate in TOON_KNOWN:
+                            if predicate(ours, reference, document):
+                                self.toon_excused[name] += 1
+                                break
+                        else:
+                            self.fail("toon", t, f"reference encoder writes it differently: {detail[:300]}", shown)
+        return counts, package
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("exe")
@@ -443,6 +612,19 @@ def main():
     print(f"corpus  {c['n', 'files']} invalid files rejected by all {len(TYPES)} types; "
           f"{c['y', 'files']} valid files agree with the validator ({c['y', 'decoded']} decoded by some type); "
           f"{c['i', 'files']} implementation-defined files handled without a crash")
+
+    c, package = p.toon(args.cache)
+    with open(os.path.join(package, "package.json")) as f:
+        version = json.load(f)["version"]
+    print(f"toon    {c['cases']} TOON documents ({c['tables']} with a table, {c['keyed tables']} with a keyed table, "
+          f"{c['lists']} with a list): {TOON_PACKAGE} {version} decodes each to the value in our JSON "
+          f"and encodes that value to the same bytes, but for the differences listed below")
+
+    if p.toon_excused:
+        print("\ndifferent from the reference TOON encoder on purpose (same value, different bytes):")
+        why = {name: reason for name, reason, _ in TOON_KNOWN}
+        for name, count in p.toon_excused.most_common():
+            print(f"  {count:6}  {name}: {why[name]}")
 
     if p.excused:
         print("\nstricter than JSON Schema on purpose (validator accepts, decoder rejects):")

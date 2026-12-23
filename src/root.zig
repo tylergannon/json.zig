@@ -6,6 +6,7 @@ const workspace = @import("workspace.zig");
 const decode_mod = @import("decode.zig");
 const encode_mod = @import("encode.zig");
 const schema_mod = @import("schema.zig");
+const toon_mod = @import("toon.zig");
 
 pub const max_depth: usize = diag.max_depth;
 pub const default_stack_threshold: usize = 4096;
@@ -27,6 +28,11 @@ pub const EncodeOptions = struct {
     /// remain strictly enforced.
     validate_utf8: bool = true,
 };
+/// Options for `Toon(T).encodeWithOptions`.
+pub const ToonOptions = toon_mod.Options;
+pub const ToonDelimiter = toon_mod.Delimiter;
+/// The TOON specification version `Toon(T)` writes. It changes whenever the output format does.
+pub const toon_spec_version = toon_mod.spec_version;
 pub const FixedWorkspace = workspace.FixedWorkspace;
 pub const ExpandableWorkspace = workspace.ExpandableWorkspace;
 
@@ -57,7 +63,7 @@ pub fn Map(comptime V: type) type {
     };
 }
 
-pub fn Codec(comptime T: type) type {
+pub fn Json(comptime T: type) type {
     // Eagerly validates T, its reachable graph, json_schema, and any .bounded / .max_bytes claims.
     const info = comptime meta.analyze(T);
 
@@ -65,7 +71,7 @@ pub fn Codec(comptime T: type) type {
         pub const Workspace = workspace.Workspace(info.bounds, info.max_name_bytes);
 
         /// Automatic fixed stack workspace for small bounded types.
-        /// Checked lazily inside decode() so Codec(RecursiveType) still compiles for
+        /// Checked lazily inside decode() so Json(RecursiveType) still compiles for
         /// decodeWithWorkspace / encode / writeSchema.
         pub fn decode(
             result_allocator: std.mem.Allocator,
@@ -99,7 +105,7 @@ pub fn Codec(comptime T: type) type {
         }
 
         /// Caller-supplied workspace (reusable across calls).
-        /// Accepts *Codec(T).Workspace, *FixedWorkspace(Cell), or *ExpandableWorkspace(Cell).
+        /// Accepts *Json(T).Workspace, *FixedWorkspace(Cell), or *ExpandableWorkspace(Cell).
         pub fn decodeWithWorkspace(
             result_allocator: std.mem.Allocator,
             ws: anytype,
@@ -201,4 +207,25 @@ test {
     _ = encode_mod;
     _ = @import("number.zig");
     _ = @import("zmij.zig");
+}
+
+/// Encode-only TOON (Token-Oriented Object Notation) writer for `T`. It writes the TOON form
+/// of the JSON document `Json(T).encode` writes for the same value, in the layout the TOON
+/// specification (`toon_spec_version`) requires for that data.
+pub fn Toon(comptime T: type) type {
+    // Same validation as Json(T): one type mapping for both formats.
+    _ = comptime meta.analyze(T);
+
+    return struct {
+        pub const spec_version = toon_mod.spec_version;
+
+        /// Comma-delimited, two-space indentation, no trailing newline.
+        pub fn encode(writer: *std.Io.Writer, value: T) EncodeError!void {
+            return toon_mod.encode(T, writer, &value, .{});
+        }
+
+        pub fn encodeWithOptions(writer: *std.Io.Writer, value: T, options: ToonOptions) EncodeError!void {
+            return toon_mod.encode(T, writer, &value, options);
+        }
+    };
 }

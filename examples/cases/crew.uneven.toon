@@ -1,0 +1,14 @@
+members[3]:
+  - name: Ada
+    callsign: Lark
+  - name: Grace
+    home:
+      x: 3
+      y: 4
+  - name: Linus
+by_role:
+  pilot:
+    name: Ada
+    callsign: Lark
+  engineer:
+    name: Grace

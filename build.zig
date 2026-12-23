@@ -10,7 +10,16 @@ const test_suites = .{
 
 /// Example types that have `<name>.json`, `<name>.canonical.json` and `<name>.schema.json`
 /// in examples/cases.
-const example_types = .{ "review", "drawing", "order", "tree", "env" };
+const example_types = .{ "review", "drawing", "order", "tree", "env", "issues", "fleet", "crew" };
+
+/// TOON cases: type name, input file, arguments after it, and the file holding the expected
+/// output, all in examples/cases. Every type in `example_types` also has `<name>.toon`.
+const example_toon_cases = .{
+    .{ "fleet", "fleet.mixed.json", &[_][]const u8{}, "fleet.mixed.toon" },
+    .{ "crew", "crew.uneven.json", &[_][]const u8{}, "crew.uneven.toon" },
+    .{ "issues", "issues.json", &[_][]const u8{ "--delimiter", "pipe", "--indent", "4" }, "issues.pipe.toon" },
+    .{ "order", "order.json", &[_][]const u8{ "--delimiter", "tab" }, "order.tab.toon" },
+};
 
 /// Inputs that `check` must reject: type name, then the case file's base name.
 const example_rejections = .{
@@ -27,7 +36,7 @@ fn addSuiteRun(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    json_mod: *std.Build.Module,
+    codec_mod: *std.Build.Module,
     fixtures_mod: *std.Build.Module,
     cf_options: *std.Build.Step.Options,
     src_path: []const u8,
@@ -39,7 +48,7 @@ fn addSuiteRun(
         .target = target,
         .optimize = optimize,
     });
-    mod.addImport("json", json_mod);
+    mod.addImport("codec", codec_mod);
     if (needs_fixtures) mod.addImport("fixtures", fixtures_mod);
     if (needs_opts) mod.addOptions("build_options", cf_options);
 
@@ -54,7 +63,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     // Public library module exported to downstream Zig packages.
-    const json_mod = b.addModule("json", .{
+    const codec_mod = b.addModule("codec", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -68,7 +77,7 @@ pub fn build(b: *std.Build) void {
 
     const cf_options = b.addOptions();
     cf_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
-    cf_options.addOptionPath("json_root", b.path("src/root.zig"));
+    cf_options.addOptionPath("codec_root", b.path("src/root.zig"));
 
     // `zig build test` runs all test suites + fixture tests under the requested optimize mode.
     const test_all = b.step("test", "Run all library and fixture test suites");
@@ -86,7 +95,7 @@ pub fn build(b: *std.Build) void {
     test_all.dependOn(&run_fix_tests.step);
 
     // Tests written inside src/*.zig only run when the library module itself is the test root.
-    const run_src_tests = b.addRunArtifact(b.addTest(.{ .root_module = json_mod }));
+    const run_src_tests = b.addRunArtifact(b.addTest(.{ .root_module = codec_mod }));
     const src_step = b.step("test-src", "Run the tests written inside src/*.zig");
     src_step.dependOn(&run_src_tests.step);
     test_all.dependOn(&run_src_tests.step);
@@ -97,7 +106,7 @@ pub fn build(b: *std.Build) void {
             b,
             target,
             optimize,
-            json_mod,
+            codec_mod,
             fixtures_mod,
             cf_options,
             src_path,
@@ -112,7 +121,7 @@ pub fn build(b: *std.Build) void {
     // `zig build check` runs all test suites and fixture tests in both Debug and ReleaseSafe.
     const check_step = b.step("check", "Run all test and fixture suites in Debug and ReleaseSafe");
     inline for (.{ std.builtin.OptimizeMode.Debug, std.builtin.OptimizeMode.ReleaseSafe }) |mode| {
-        const mode_json_mod = b.createModule(.{
+        const mode_codec_mod = b.createModule(.{
             .root_source_file = b.path("src/root.zig"),
             .target = target,
             .optimize = mode,
@@ -131,7 +140,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         check_step.dependOn(&b.addRunArtifact(mode_fix_tests).step);
-        check_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mode_json_mod })).step);
+        check_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mode_codec_mod })).step);
 
         inline for (test_suites) |suite| {
             _, _, const src_path, const needs_fixtures, const needs_opts = suite;
@@ -139,7 +148,7 @@ pub fn build(b: *std.Build) void {
                 b,
                 target,
                 mode,
-                mode_json_mod,
+                mode_codec_mod,
                 mode_fixtures_mod,
                 cf_options,
                 src_path,
@@ -153,7 +162,7 @@ pub fn build(b: *std.Build) void {
     // `zig build fuzz` runs randomized fuzz, adversarial, and Map suites in ReleaseSafe.
     const fuzz_step = b.step("fuzz", "Run randomized stability, adversarial, and Map suites in ReleaseSafe");
     {
-        const rs_json_mod = b.createModule(.{
+        const rs_codec_mod = b.createModule(.{
             .root_source_file = b.path("src/root.zig"),
             .target = target,
             .optimize = .ReleaseSafe,
@@ -174,7 +183,7 @@ pub fn build(b: *std.Build) void {
                 b,
                 target,
                 .ReleaseSafe,
-                rs_json_mod,
+                rs_codec_mod,
                 rs_fixtures_mod,
                 cf_options,
                 src_path,
@@ -191,10 +200,10 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    example_mod.addImport("json", json_mod);
+    example_mod.addImport("codec", codec_mod);
     example_mod.addImport("fixtures", fixtures_mod);
     const example_exe = b.addExecutable(.{
-        .name = "json-example",
+        .name = "codec-example",
         .root_module = example_mod,
     });
     const run_example = b.addRunArtifact(example_exe);
@@ -225,6 +234,24 @@ pub fn build(b: *std.Build) void {
         again.addFileArg(b.path("examples/cases/" ++ name ++ ".canonical.json"));
         again.expectStdOutEqual(@embedFile("examples/cases/" ++ name ++ ".canonical.json"));
         examples_step.dependOn(&again.step);
+
+        // Hand-written JSON -> Zig value -> TOON.
+        const toon = b.addRunArtifact(example_exe);
+        toon.addArgs(&.{ "toon", name });
+        toon.addFileArg(b.path("examples/cases/" ++ name ++ ".json"));
+        toon.expectStdOutEqual(@embedFile("examples/cases/" ++ name ++ ".toon"));
+        examples_step.dependOn(&toon.step);
+    }
+    inline for (example_toon_cases) |case| {
+        // Other inputs and options: list form where a table does not fit, tab and pipe
+        // delimiters, wider indentation.
+        const type_name, const input, const options, const expected = case;
+        const toon = b.addRunArtifact(example_exe);
+        toon.addArgs(&.{ "toon", type_name });
+        toon.addFileArg(b.path("examples/cases/" ++ input));
+        toon.addArgs(options);
+        toon.expectStdOutEqual(@embedFile("examples/cases/" ++ expected));
+        examples_step.dependOn(&toon.step);
     }
     {
         const keywords = b.addRunArtifact(example_exe);
@@ -260,12 +287,12 @@ pub fn build(b: *std.Build) void {
     // JSON parser and JSONTestSuite (examples/prove.py). Needs `uv` and network access for the
     // first run. The CLI is built ReleaseSafe so every safety check stays on.
     {
-        const safe_json = b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = .ReleaseSafe });
+        const safe_codec = b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = .ReleaseSafe });
         const safe_fixtures = b.createModule(.{ .root_source_file = b.path("fixtures/root.zig"), .target = target, .optimize = .ReleaseSafe });
         const safe_mod = b.createModule(.{ .root_source_file = b.path("examples/cli.zig"), .target = target, .optimize = .ReleaseSafe });
-        safe_mod.addImport("json", safe_json);
+        safe_mod.addImport("codec", safe_codec);
         safe_mod.addImport("fixtures", safe_fixtures);
-        const safe_exe = b.addExecutable(.{ .name = "json-example-safe", .root_module = safe_mod });
+        const safe_exe = b.addExecutable(.{ .name = "codec-example-safe", .root_module = safe_mod });
         const prove = b.addSystemCommand(&.{ "uv", "run", "--quiet", "--with", "jsonschema==4.26.0", "examples/prove.py" });
         prove.addArtifactArg(safe_exe);
         prove.addPassthruArgs();
@@ -280,7 +307,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    bench_mod.addImport("json", json_mod);
+    bench_mod.addImport("codec", codec_mod);
     bench_mod.addImport("fixtures", fixtures_mod);
     const bench_exe = b.addExecutable(.{
         .name = "bench",
@@ -305,7 +332,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    compare_mod.addImport("json", json_mod);
+    compare_mod.addImport("codec", codec_mod);
     compare_mod.addImport("fixtures", fixtures_mod);
     compare_mod.addOptions("build_options", compare_opts);
     if (lalinsky_path) |lp| {

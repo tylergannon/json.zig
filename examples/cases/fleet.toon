@@ -1,0 +1,20 @@
+vehicles[2]{id,name,at{x,y},dock{x,y},note}:
+  1,Otter,1.5,-2,0,0,charging
+  2,"Heron, the second",1e+21,0.000001,4,0.5,"due 09:30"
+depots[2:]{x,y}:
+  north: 0,10
+  "south gate": 0,-10
+route[2:]{x,y}:
+  from: 0,0
+  to: 3,4
+matrix[2:]{km,stops}:
+  otter: 12.5,3
+  heron: 40,7
+shapes[2]{type,radius}:
+  circle,1
+  circle,2.5
+grid[3]:
+  - [3]: 1,2,3
+  - [0]:
+  - [1]: 4
+notes[5]: "true",null,"- not a list item",plain text,""

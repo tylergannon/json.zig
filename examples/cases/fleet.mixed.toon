@@ -1,0 +1,40 @@
+vehicles[2]:
+  - id: 1
+    name: Otter
+    at:
+      x: 1.5
+      y: -2
+    dock: null
+    note: null
+  - id: 2
+    name: Heron
+    at:
+      x: 3
+      y: 3
+    dock:
+      x: 4
+      y: 0.5
+    note: late
+depots:
+  north:
+    x: 0
+    y: 10
+route[2:]{x,y}:
+  from: 0,0
+  to: 3,4
+matrix:
+  otter:
+    km: 12.5
+    stops: 3
+  heron:
+    km: 40
+shapes[3]:
+  - type: circle
+    radius: 1
+  - type: rect
+    width: 2
+    height: 3
+  - type: label
+    text: "a: b"
+grid: []
+notes: []

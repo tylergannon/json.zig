@@ -1,12 +1,13 @@
-# json.zig
+# codec.zig
 
-A comptime shape-specialized, single-allocation typed JSON codec and JSON Schema writer for **Zig 0.17.1**. Zero external dependencies.
+A comptime shape-specialized, single-allocation typed JSON codec, JSON Schema writer, and TOON encoder for **Zig 0.17.1**. Zero external dependencies.
 
 > **Built with AI:** This library was designed, implemented, benchmarked, and red-teamed using AI coding agents under human direction and review.
 
 - **Single-allocation decode:** `0` allocations on fixed shapes and `1` allocation (`0` remaps) on every dynamic shape — all decoded slices and strings live in one descending-alignment block allocated from `result_allocator`.
 - **Strict by default:** RFC 8259 grammar, closed objects, strict RFC 3629 UTF-8 validation on both decode and encode (with opt-in `EncodeOptions{ .validate_utf8 = false }` for already-validated strings), exact 0-based error offsets and paths via `Diagnostic`, and shortest round-trip `f32`/`f64` formatting.
-- **Built-in JSON Schema:** `Codec(T).writeSchema` emits JSON Schema directly from your Zig types, including tagged unions (discriminator first, payload fields in declaration order), recursive `$defs`/`$ref`, and per-field `json_schema` annotations. The default output fits the strict structured-output modes of Anthropic, OpenAI, and Gemini.
+- **Built-in JSON Schema:** `Json(T).writeSchema` emits JSON Schema directly from your Zig types, including tagged unions (discriminator first, payload fields in declaration order), recursive `$defs`/`$ref`, and per-field `json_schema` annotations. The default output fits the strict structured-output modes of Anthropic, OpenAI, and Gemini.
+- **TOON output:** `Toon(T).encode` writes the same value as [TOON](https://toonformat.dev/) (specification 4.4), the compact format for text a model reads. Encode only.
 - **Portable SIMD:** AVX2, SSSE3, baseline `x86_64` SSE2, and AArch64 NEON.
 
 ---
@@ -25,7 +26,7 @@ Measured on Linux `x86_64` (`AMD Ryzen 7 255`, Zen 4, AVX2 + BMI2, Zig `0.17.1`,
 
 ### Headline Decode & Allocations (`x86_64` AVX2, `ReleaseFast`)
 
-| Workload | Bytes | `json.zig` | `lalinsky` | `std.json` | vs `lalinsky` | Allocs / Remaps (`ours` vs `lal`) |
+| Workload | Bytes | `codec.zig` | `lalinsky` | `std.json` | vs `lalinsky` | Allocs / Remaps (`ours` vs `lal`) |
 |---|---:|---:|---:|---:|---:|---|
 | `fixed_struct` | 159 | **2,678 MiB/s** | 786 MiB/s | 359 MiB/s | **3.41×** | **0 / 0** vs 0 / 0 |
 | `small_answer` | 100 | **2,029 MiB/s** | 1,267 MiB/s | 425 MiB/s | **1.60×** | **1 / 0** vs 1 / 0 |
@@ -71,20 +72,20 @@ See [**`docs/benchmarks.md`**](docs/benchmarks.md) for the complete Linux AVX2, 
 
 ## Installation
 
-Requires Zig `0.17.1`. Add `json.zig` to your `build.zig.zon`:
+Requires Zig `0.17.1`. Add `codec.zig` to your `build.zig.zon`:
 
 ```sh
 zig fetch --save "git+https://github.com/tylergannon/json.zig#main"
 ```
 
-Wire the `"json"` module in `build.zig`:
+Wire the `"codec"` module in `build.zig`:
 
 ```zig
-const json_dep = b.dependency("json", .{
+const codec_dep = b.dependency("codec", .{
     .target = target,
     .optimize = optimize,
 });
-exe.root_module.addImport("json", json_dep.module("json"));
+exe.root_module.addImport("codec", codec_dep.module("codec"));
 ```
 
 ---
@@ -93,7 +94,7 @@ exe.root_module.addImport("json", json_dep.module("json"));
 
 ```zig
 const std = @import("std");
-const json = @import("json");
+const codec = @import("codec");
 
 const Answer = struct {
     ok: bool,
@@ -101,7 +102,7 @@ const Answer = struct {
 };
 
 pub fn example(allocator: std.mem.Allocator, input: []const u8) !void {
-    const C = json.Codec(Answer);
+    const C = codec.Json(Answer);
 
     // A decoded value has no `deinit`: its strings and slices live in one block taken
     // from the allocator you pass, so decode into an arena and free the arena.
@@ -114,8 +115,8 @@ pub fn example(allocator: std.mem.Allocator, input: []const u8) !void {
     try C.writeSchema(&schema_buf.writer, .{});
 
     // 2. Decode into a single allocation from the arena (pass `&diag` or `null`)
-    var segments: [8]json.Segment = undefined;
-    var diag: json.Diagnostic = .{ .storage = &segments };
+    var segments: [8]codec.Segment = undefined;
+    var diag: codec.Diagnostic = .{ .storage = &segments };
     const answer = C.decode(arena.allocator(), input, &diag) catch |err| {
         // On WireError, diag.reason, diag.offset, and diag.path describe the failure.
         return err;
@@ -130,17 +131,22 @@ pub fn example(allocator: std.mem.Allocator, input: []const u8) !void {
     // (still escapes < 0x20, '"', '\\' and enforces NonFinite / DepthLimit)
     out.clearRetainingCapacity();
     try C.encodeWithOptions(&out.writer, answer, .{ .validate_utf8 = false });
+
+    // 5. The same value as TOON, for text a model will read
+    out.clearRetainingCapacity();
+    try codec.Toon(Answer).encode(&out.writer, answer);
 }
 ```
 
 ### API Summary
 
-- **`json.Codec(T)`** — `decode`, `decodeWithWorkspace`, `encode`, `encodeWithOptions`, `writeSchema`, and `Workspace`.
+- **`codec.Json(T)`** — `decode`, `decodeWithWorkspace`, `encode`, `encodeWithOptions`, `writeSchema`, and `Workspace`.
 - **Freeing a decoded value:** There is no `free` or `deinit`. A value whose type has strings, slices, or maps owns one block from `result_allocator`, and the codec does not hand that block back. Decode into an `ArenaAllocator` (or another allocator you reset as a whole) and release it when you are done with the value. Passing a general-purpose allocator leaks the block. Types made only of fixed-size fields allocate nothing.
-- **Diagnostics (`json.Diagnostic`, `json.Segment`):** Pass `null` for zero diagnostic overhead, or `&diag` to capture `reason`, 0-based byte `offset`, `path`, and `depth` on any `WireError`. Success and `ResourceError`s leave `diag` untouched.
-- **Workspaces (`json.FixedWorkspace`, `json.ExpandableWorkspace`):** Reuse across calls with `decodeWithWorkspace`, or use `ExpandableWorkspace` for recursive and large unbounded types.
-- **Dynamic string maps (`json.Map(V)`):** Bounded JSON objects with dynamic string keys (up to 256 entries), decoded into the same single result block.
-- **Schema options (`json.SchemaOptions`):** `emit_integer_bounds`, `emit_array_lengths`, and `emit_max_items` turn on `minimum`/`maximum`, fixed-array `minItems`/`maxItems`, and slice `maxItems`. All default to off; see [Model provider compatibility](#model-provider-compatibility).
+- **Diagnostics (`codec.Diagnostic`, `codec.Segment`):** Pass `null` for zero diagnostic overhead, or `&diag` to capture `reason`, 0-based byte `offset`, `path`, and `depth` on any `WireError`. Success and `ResourceError`s leave `diag` untouched.
+- **Workspaces (`codec.FixedWorkspace`, `codec.ExpandableWorkspace`):** Reuse across calls with `decodeWithWorkspace`, or use `ExpandableWorkspace` for recursive and large unbounded types.
+- **Dynamic string maps (`codec.Map(V)`):** Bounded JSON objects with dynamic string keys (up to 256 entries), decoded into the same single result block.
+- **`codec.Toon(T)`** — `encode` and `encodeWithOptions`. See [TOON](#toon).
+- **Schema options (`codec.SchemaOptions`):** `emit_integer_bounds`, `emit_array_lengths`, and `emit_max_items` turn on `minimum`/`maximum`, fixed-array `minItems`/`maxItems`, and slice `maxItems`. All default to off; see [Model provider compatibility](#model-provider-compatibility).
 - **Schema annotations:** Structs are closed by default; nullable fields still require their key unless annotated with `pub const json_schema = .{ .fields = .{ .note = .{ .required = false } } };` (or `.require_nullable_fields = false`).
 
 ---
@@ -152,22 +158,24 @@ pub fn example(allocator: std.mem.Allocator, input: []const u8) !void {
 ```sh
 zig build example -- schema drawing
 zig build example -- convert order examples/cases/order.json
+zig build example -- toon issues examples/cases/issues.json
 zig build example -- check review examples/cases/review.bad-enum.json
 # invalid: UnknownEnum at byte 11, path .verdict   (exit status 1, which zig build reports as a failed step)
 ```
 
-[`examples/cases`](examples/cases) holds inputs with the output each one must produce: the schema for each type, hand-written JSON with its canonical form, and rejected inputs with the reported reason, offset, and path. `zig build examples` runs them all and compares.
+[`examples/cases`](examples/cases) holds inputs with the output each one must produce: the schema for each type, hand-written JSON with its canonical form and its TOON, and rejected inputs with the reported reason, offset, and path. `zig build examples` runs them all and compares.
 
-`zig build prove` judges the codec with tools this project did not write: the [`jsonschema`](https://github.com/python-jsonschema/jsonschema) validator, Python's JSON parser, and [JSONTestSuite](https://github.com/nst/JSONTestSuite). It needs [`uv`](https://docs.astral.sh/uv/) and, the first time, network access. It checks that:
+`zig build prove` judges the codec with tools this project did not write: the [`jsonschema`](https://github.com/python-jsonschema/jsonschema) validator, Python's JSON parser, [JSONTestSuite](https://github.com/nst/JSONTestSuite), and [`@toon-format/toon`](https://github.com/toon-format/toon), the reference TOON implementation. It needs [`uv`](https://docs.astral.sh/uv/), Node with `npm`, and, the first time, network access. It checks that:
 
 - everything the encoder writes is valid JSON, fits the published schema, and decodes back to the same bytes;
 - the decoder accepts every document the validator accepts, with every value intact;
 - the decoder rejects every document the validator rejects;
-- all 188 invalid JSONTestSuite files are rejected, and the valid ones agree with the validator.
+- all 188 invalid JSONTestSuite files are rejected, and the valid ones agree with the validator;
+- the reference TOON decoder reads everything the TOON encoder writes back to the value in our JSON, and the reference TOON encoder writes that value as the same bytes, with each delimiter.
 
 The decoder is stricter than JSON Schema in five places. The run reports each one it meets, with a count:
 
-| Input | JSON Schema | json.zig |
+| Input | JSON Schema | codec.zig |
 | --- | --- | --- |
 | `1.0` or `1e2` in an integer field | Valid integer | `InvalidNumber` |
 | A repeated object key | Allowed by RFC 8259 | `DuplicateKey` |
@@ -185,6 +193,51 @@ zig build example-live-gemini   # Gemini, through the Antigravity CLI
 
 ---
 
+## TOON
+
+`codec.Toon(T)` writes a value as [TOON](https://toonformat.dev/) (Token-Oriented Object Notation), following specification 4.4 (`codec.toon_spec_version`). It writes the TOON form of the JSON that `codec.Json(T).encode` writes for the same value: the same keys in the same order, the same nulls, omitted fields, and union discriminators. There is no TOON decoder.
+
+```zig
+try codec.Toon(Issues).encode(writer, issues);
+try codec.Toon(Issues).encodeWithOptions(writer, issues, .{ .delimiter = .tab, .indent = 4 });
+```
+
+For [`examples/cases/issues.json`](examples/cases/issues.json), `zig build example -- toon issues examples/cases/issues.json` prints:
+
+```
+repo: acme/widgets
+open: 3
+closed: 41
+items[3]{number,title,state,author}:
+  212,Crash on empty input,open,dana
+  209,"Docs: fix the \"quick start\", again",open,lee
+  198,"404",open,sam
+next[3]: issues view 212,issues list --state closed,issues --help
+```
+
+The specification fixes the layout from the shape of the data, so there is nothing to configure beyond the delimiter and the indentation:
+
+| Value | Layout |
+| --- | --- |
+| Slice of primitives | One line: `next[3]: a,b,c` |
+| Slice of structs with primitive or nested-struct fields | Table: keys once in the header, one row per item |
+| Struct or `Map` whose values are all structs with the same keys (two or more) | Keyed table: `depots[2:]{x,y}:` then `north: 0,10` |
+| Any other slice | List: one `- ` item per element |
+
+Where the Zig type settles the layout, the choice is made at compile time. Where it does not, the encoder compares the values first: a slice of structs with an optional struct field, a field marked not required, a tagged union, or a `Map` is a table only while every element has the same keys. [`fleet.toon`](examples/cases/fleet.toon) and [`fleet.mixed.toon`](examples/cases/fleet.mixed.toon) show the same type both ways.
+
+`encode` checks the whole value before it writes, with the limits the JSON encoder has: `error.NonFinite`, `error.InvalidText`, `error.DepthLimit`, `error.DuplicateKey`, and `error.MaxItemsExceeded`. The output has no trailing newline.
+
+Three places differ from the reference implementation, [`@toon-format/toon`](https://github.com/toon-format/toon):
+
+| Value | Reference implementation | codec.zig |
+| --- | --- | --- |
+| Integer past 2^53 in an integer field | Rounded to the nearest `f64` | Every digit written |
+| `NaN` or infinity | Written as `null` | `error.NonFinite`, as in JSON |
+| `Map` with keys like `"42"` among other keys | JavaScript objects move such keys ahead of the others | Keys stay in the order of the value |
+
+---
+
 ## Model provider compatibility
 
 By default `writeSchema` stays inside the JSON Schema subset that the strict structured-output modes of Anthropic, OpenAI, and Gemini all accept:
@@ -199,7 +252,7 @@ Some Zig types have no schema that every provider accepts. These are choices to 
 | Type | Anthropic | OpenAI strict | Gemini |
 | --- | --- | --- | --- |
 | Recursive type (`$defs` cycle) | Rejected | Accepted | Accepted; make the recursive reference nullable |
-| `json.Map(V)` (schema-valued `additionalProperties`) | Rejected | Rejected | Accepted |
+| `codec.Map(V)` (schema-valued `additionalProperties`) | Rejected | Rejected | Accepted |
 | Root that is not a struct (union, slice, scalar, optional) | Accepted | Rejected: the root must be an object | Not documented |
 | Field with `.required = false` | Accepted, up to 24 per request | Rejected: every key must be required | Accepted |
 
@@ -222,7 +275,7 @@ zig build fuzz --summary all    # Run fuzz, adversarial, and map suites in Relea
 
 ## Attributions
 
-`json.zig`'s core architecture — single-block descending-alignment bucket layout, comptime type-graph analysis, quantized `Cell` workspaces, zero-overhead `Cursor(track_diag)` specialization, 1-pass text-only struct decoding, and all-runs fixed-field encoding — builds directly on algorithms and techniques from the following libraries, papers, and authors:
+`codec.zig`'s core architecture — single-block descending-alignment bucket layout, comptime type-graph analysis, quantized `Cell` workspaces, zero-overhead `Cursor(track_diag)` specialization, 1-pass text-only struct decoding, and all-runs fixed-field encoding — builds directly on algorithms and techniques from the following libraries, papers, and authors:
 
 - **[`fast_float`](https://github.com/fastfloat/fast_float)** (Daniel Lemire, `@aqrit`, Noble Mushtak, and contributors — MIT / Apache-2.0 / Boost-1.0): SWAR 8- and 4-digit decimal parsing, power-of-10 / 651-entry `pow5_table_128` tables, and 128-bit Eisel–Lemire float conversion (`src/number.zig`).
 - **[Zig Standard Library](https://github.com/ziglang/zig)** (`std/fmt/parse_float/convert_eisel_lemire.zig` — Zig contributors, MIT): Eisel–Lemire control-flow reference and cold `std.fmt.parseFloat` fallback (`src/number.zig`).

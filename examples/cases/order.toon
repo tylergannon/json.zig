@@ -1,0 +1,9 @@
+id: 18446744073709551615
+items[2]{sku,quantity,unit_price}:
+  ZX-1,2,19.99
+  ZX-2,65535,0.01
+box_cm[3]: 30,20.5,10
+payment:
+  method: invoice
+  net_days: 30
+gift_note: null
