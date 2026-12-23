@@ -21,8 +21,8 @@ fn compileSnippet(allocator: std.mem.Allocator, tmp: *testing.TmpDir, name: []co
 
     const root_arg = try std.fmt.allocPrint(allocator, "-Mroot={s}/{s}", .{ dir_path, name });
     defer allocator.free(root_arg);
-    const json_arg = try std.fmt.allocPrint(allocator, "-Mjson={s}", .{build_options.json_root});
-    defer allocator.free(json_arg);
+    const codec_arg = try std.fmt.allocPrint(allocator, "-Mcodec={s}", .{build_options.codec_root});
+    defer allocator.free(codec_arg);
 
     const res = try std.process.run(allocator, io, .{
         .argv = &.{
@@ -30,9 +30,9 @@ fn compileSnippet(allocator: std.mem.Allocator, tmp: *testing.TmpDir, name: []co
             "build-obj",
             "-fno-emit-bin",
             "--dep",
-            "json",
+            "codec",
             root_arg,
-            json_arg,
+            codec_arg,
         },
     });
     allocator.free(res.stdout);
@@ -45,7 +45,7 @@ fn compileSnippet(allocator: std.mem.Allocator, tmp: *testing.TmpDir, name: []co
 fn expectCompileFail(tmp: *testing.TmpDir, name: []const u8, body: []const u8) !void {
     const source = try std.fmt.allocPrint(testing.allocator,
         \\const std = @import("std");
-        \\const codec = @import("json");
+        \\const codec = @import("codec");
         \\{s}
         \\
     , .{body});
@@ -71,7 +71,7 @@ fn expectCompileFail(tmp: *testing.TmpDir, name: []const u8, body: []const u8) !
 fn expectCompilePass(tmp: *testing.TmpDir, name: []const u8, body: []const u8) !void {
     const source = try std.fmt.allocPrint(testing.allocator,
         \\const std = @import("std");
-        \\const codec = @import("json");
+        \\const codec = @import("codec");
         \\{s}
         \\
     , .{body});
@@ -93,7 +93,7 @@ test "compile-fail positive control compiles cleanly" {
     try expectCompilePass(&tmp, "positive.zig",
         \\const Ok = struct { x: u32, name: []const u8 };
         \\export fn force() usize {
-        \\    return @sizeOf(codec.Codec(Ok).Workspace);
+        \\    return @sizeOf(codec.Json(Ok).Workspace);
         \\}
     );
 }
@@ -107,42 +107,42 @@ test "compile-fail rejects unsupported Zig types" {
             .file = "packed_struct.zig",
             .code =
             \\const Bad = packed struct { a: u4, b: u4 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "extern_struct.zig",
             .code =
             \\const Bad = extern struct { a: u32 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "tuple.zig",
             .code =
             \\const Bad = struct { u32, bool };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "comptime_field.zig",
             .code =
             \\const Bad = struct { comptime x: u32 = 1, y: u32 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "non_slice_ptr.zig",
             .code =
             \\const Bad = struct { p: *const u32 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "sentinel_slice.zig",
             .code =
             \\const Bad = struct { s: [:0]const u8 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -150,14 +150,14 @@ test "compile-fail rejects unsupported Zig types" {
             .code =
             \\const Big = struct { a: u8 align(128) };
             \\const Bad = struct { items: []const Big };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "nested_optional.zig",
             .code =
             \\const Bad = struct { x: ??u32 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -167,49 +167,49 @@ test "compile-fail rejects unsupported Zig types" {
             \\    pub const json_schema = .{ .fields = .{ .x = .{ .required = false } } };
             \\    x: u32,
             \\};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "empty_enum.zig",
             .code =
             \\const Bad = enum {};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "non_exhaustive_enum.zig",
             .code =
             \\const Bad = enum(u8) { a = 0, _ };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "empty_union.zig",
             .code =
             \\const Bad = union(enum) {};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "non_struct_union_payload.zig",
             .code =
             \\const Bad = union(enum) { a: u32 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "invalid_utf8_field.zig",
             .code =
             \\const Bad = struct { @"\xff": u32 };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "discriminator_collision_default.zig",
             .code =
             \\const Bad = union(enum) { a: struct { type: u32 } };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -219,7 +219,7 @@ test "compile-fail rejects unsupported Zig types" {
             \\    pub const json_schema = .{ .discriminator = "kind" };
             \\    a: struct { kind: u32 },
             \\};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -229,7 +229,7 @@ test "compile-fail rejects unsupported Zig types" {
             \\    pub const json_schema = .{ .not_a_real_option = true };
             \\    x: u32,
             \\};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -239,7 +239,7 @@ test "compile-fail rejects unsupported Zig types" {
             \\    pub const json_schema = .{ .fields = .{ .s = .{ .max_items = 4 } } };
             \\    s: []const u8,
             \\};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -249,14 +249,14 @@ test "compile-fail rejects unsupported Zig types" {
             \\    pub const json_schema = .{ .fields = .{ .m = .{ .max_items = 4 } } };
             \\    m: codec.Map(u32),
             \\};
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "map_invalid_value.zig",
             .code =
             \\const Bad = codec.Map(*const u32);
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
@@ -264,14 +264,14 @@ test "compile-fail rejects unsupported Zig types" {
             .code =
             \\const Big = struct { x: u8 align(128) };
             \\const Bad = codec.Map(Big);
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
         .{
             .file = "union_map_payload.zig",
             .code =
             \\const Bad = union(enum) { a: codec.Map(u32) };
-            \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+            \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
             ,
         },
     };
@@ -292,7 +292,7 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\    pub const json_schema = .{ .scratch = .bounded };
         \\    xs: []const Inner,
         \\};
-        \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+        \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
     );
 
     // .scratch = .bounded on recursive type
@@ -302,7 +302,7 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\    name: []const u8,
         \\    next: []const Node,
         \\};
-        \\export fn f() usize { return @sizeOf(codec.Codec(Node).Workspace); }
+        \\export fn f() usize { return @sizeOf(codec.Json(Node).Workspace); }
     );
 
     // .scratch = .bounded on struct containing codec.Map(V)
@@ -311,14 +311,14 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\    pub const json_schema = .{ .scratch = .bounded };
         \\    m: codec.Map(u32),
         \\};
-        \\export fn f() usize { return @sizeOf(codec.Codec(Bad).Workspace); }
+        \\export fn f() usize { return @sizeOf(codec.Json(Bad).Workspace); }
     );
 
     // codec.Map(V): decodeWithWorkspace + encode + writeSchema compile, decode() fails
     try expectCompilePass(&tmp, "map_other_methods.zig",
         \\const M = codec.Map(u32);
         \\fn useAll(a: std.mem.Allocator, w: *std.Io.Writer, inp: []const u8) !void {
-        \\    const C = codec.Codec(M);
+        \\    const C = codec.Json(M);
         \\    var ws = C.Workspace.init(a);
         \\    defer ws.deinit();
         \\    const v = try C.decodeWithWorkspace(a, &ws, inp, null);
@@ -335,7 +335,7 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
     try expectCompileFail(&tmp, "map_decode_fails.zig",
         \\const M = codec.Map(u32);
         \\export fn trigger() void {
-        \\    _ = codec.Codec(M).decode(std.heap.page_allocator, "", null) catch {};
+        \\    _ = codec.Json(M).decode(std.heap.page_allocator, "", null) catch {};
         \\}
     );
 
@@ -347,12 +347,12 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\};
         \\const Exact = struct {
         \\    pub const json_schema = .{
-        \\        .scratch = .{ .max_bytes = @sizeOf(codec.Codec(Base).Workspace) },
+        \\        .scratch = .{ .max_bytes = @sizeOf(codec.Json(Base).Workspace) },
         \\        .fields = .{ .items = .{ .max_items = 10 } },
         \\    };
         \\    items: []const u32,
         \\};
-        \\export fn f() usize { return @sizeOf(codec.Codec(Exact).Workspace); }
+        \\export fn f() usize { return @sizeOf(codec.Json(Exact).Workspace); }
     );
 
     try expectCompileFail(&tmp, "max_bytes_shortfall.zig",
@@ -362,19 +362,19 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\};
         \\const Short = struct {
         \\    pub const json_schema = .{
-        \\        .scratch = .{ .max_bytes = @sizeOf(codec.Codec(Base).Workspace) - 1 },
+        \\        .scratch = .{ .max_bytes = @sizeOf(codec.Json(Base).Workspace) - 1 },
         \\        .fields = .{ .items = .{ .max_items = 10 } },
         \\    };
         \\    items: []const u32,
         \\};
-        \\export fn f() usize { return @sizeOf(codec.Codec(Short).Workspace); }
+        \\export fn f() usize { return @sizeOf(codec.Json(Short).Workspace); }
     );
 
     // Unbounded/recursive type: decodeWithWorkspace + encode + writeSchema compile, decode() fails
     try expectCompilePass(&tmp, "unbounded_other_methods.zig",
         \\const Node = struct { name: []const u8, next: []const Node };
         \\fn useAll(a: std.mem.Allocator, w: *std.Io.Writer, inp: []const u8) !void {
-        \\    const C = codec.Codec(Node);
+        \\    const C = codec.Json(Node);
         \\    var ws = C.Workspace.init(a);
         \\    defer ws.deinit();
         \\    const v = try C.decodeWithWorkspace(a, &ws, inp, null);
@@ -391,7 +391,7 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
     try expectCompileFail(&tmp, "unbounded_decode_fails.zig",
         \\const Node = struct { name: []const u8, next: []const Node };
         \\export fn trigger() void {
-        \\    _ = codec.Codec(Node).decode(std.heap.page_allocator, "", null) catch {};
+        \\    _ = codec.Json(Node).decode(std.heap.page_allocator, "", null) catch {};
         \\}
     );
 
@@ -406,11 +406,11 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\    outer: []const Item,
         \\};
         \\comptime {
-        \\    if (@sizeOf(codec.Codec(HugeBounded).Workspace) <= codec.default_stack_threshold)
+        \\    if (@sizeOf(codec.Json(HugeBounded).Workspace) <= codec.default_stack_threshold)
         \\        @compileError("test setup: expected Workspace > 4096B");
         \\}
         \\fn useAll(a: std.mem.Allocator, w: *std.Io.Writer, inp: []const u8) !void {
-        \\    const C = codec.Codec(HugeBounded);
+        \\    const C = codec.Json(HugeBounded);
         \\    var ws: C.Workspace = .{};
         \\    defer ws.deinit();
         \\    const v = try C.decodeWithWorkspace(a, &ws, inp, null);
@@ -434,7 +434,7 @@ test "compile-fail enforces scratch contracts and lazy decode() stack threshold"
         \\    outer: []const Item,
         \\};
         \\export fn trigger() void {
-        \\    _ = codec.Codec(HugeBounded).decode(std.heap.page_allocator, "", null) catch {};
+        \\    _ = codec.Json(HugeBounded).decode(std.heap.page_allocator, "", null) catch {};
         \\}
     );
 }

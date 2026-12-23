@@ -1,0 +1,6 @@
+verdict: revise
+confidence: 0.85
+findings[2]{file,line,severity,message,suggestion}:
+  src/cursor.zig,212,blocker,Index can run past the buffer,Check len before the read
+  README.md,9,note,"Typo: état",null
+summary: "Mostly fine.\nOne blocker in the parser — see \"findings\"."

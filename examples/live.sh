@@ -1,13 +1,13 @@
 #!/bin/sh
 # Live example: prove that a real model accepts our schemas and that its replies decode.
 #
-#   examples/live.sh <codex|claude|gemini> <path to json-example>
+#   examples/live.sh <codex|claude|gemini> <path to codec-example>
 #   zig build example-live-codex
 #   zig build example-live-claude
 #   zig build example-live-gemini
 #
-# For each portable example type this writes the schema with `json-example schema`, asks the
-# model for a value under that schema, then feeds the reply to `json-example convert`. It fails
+# For each portable example type this writes the schema with `codec-example schema`, asks the
+# model for a value under that schema, then feeds the reply to `codec-example convert`. It fails
 # if the provider rejects a schema or a reply does not decode into the Zig type.
 #
 # codex:  sends the schema as an OpenAI strict structured-output schema. Also sends the two
@@ -20,8 +20,8 @@
 # Needs the provider's CLI, signed in. It spends a few model calls, so CI does not run it.
 set -eu
 
-provider=${1:?usage: live.sh <codex|claude|gemini> <path to json-example>}
-example=${2:?usage: live.sh <codex|claude|gemini> <path to json-example>}
+provider=${1:?usage: live.sh <codex|claude|gemini> <path to codec-example>}
+example=${2:?usage: live.sh <codex|claude|gemini> <path to codec-example>}
 case $example in /*) ;; *) example=$PWD/$example ;; esac
 
 work=$(mktemp -d)

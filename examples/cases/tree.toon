@@ -1,0 +1,8 @@
+name: root
+children[2]:
+  - name: a
+    children[1]:
+      - name: a1
+        children: []
+  - name: b
+    children: []

@@ -1,0 +1,7 @@
+members[2]{name,callsign,home{x,y}}:
+  Ada,Lark,1,2
+  Grace,Wren,3,4
+by_role[3:]{name,callsign}:
+  pilot: Ada,Lark
+  engineer: Grace,Wren
+  "first-mate": Linus,"7"
