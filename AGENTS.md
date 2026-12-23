@@ -30,6 +30,30 @@ A feature or fix is not done until a runnable example shows it working on real i
 - **Report what you ran.** Name the example commands you ran and what they printed. State what
   you did not run.
 
+## Pull requests
+
+No workflow runs the tests on a push or a pull request. The gate is the proof in the pull
+request, and you are responsible for it.
+
+Before you open a pull request, run these here and put the result in its description:
+
+1. **Tests.** Run `zig build check` and say plainly that it passed. If it did not, the pull
+   request is not ready.
+2. **Proof.** Under a `## Proof` heading, give each command you ran and what it actually
+   printed, pasted, not paraphrased. Trim long output, but keep the lines that carry the result.
+   - Always: `zig build examples`, plus `zig build example -- ...` output for the behaviour you
+     added or changed, shown next to its input.
+   - If you touched `src/`: the summary lines of `zig build prove`.
+   - If you changed schema output: `zig build example-live-codex`, and the other live steps you
+     can run.
+3. **What you did not run**, and why.
+
+A pull request with a test claim and no proof is not ready to merge. Neither is one whose proof
+is a test count.
+
+`.github/workflows/ci.yml` still exists as a manual run of the test suites on Linux and macOS.
+Use it when a change might behave differently on another platform; it is not required.
+
 ## The examples
 
 `examples/cli.zig` is a small CLI over the public API, built as `codec-example`:
@@ -51,8 +75,8 @@ zig build example-live-gemini
 ```
 
 `zig build test` and `zig build check` include `zig build examples`. `zig build prove` needs
-`uv`, Node with `npm`, and, the first time, network access. The live steps call a provider CLI. CI runs neither;
-run `prove` after any change to `src/`, and the live steps when a change touches schema output.
+`uv`, Node with `npm`, and, the first time, network access. The live steps call a provider CLI.
+Run `prove` after any change to `src/`, and the live steps when a change touches schema output.
 
 What the live steps do and do not show:
 
