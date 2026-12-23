@@ -25,9 +25,9 @@
 ## Benchmark Methodology & Fairness
 
 - **Throughput units:** All rates are **MiB/s** (`bytes / 1,048,576 / seconds`), reported directly by [`bench/bench_compare.zig`](../bench/bench_compare.zig).
-- **Canonical primary inputs:** Every primary workload uses strictly minified (0-whitespace) declaration-order JSON emitted via `json.Codec(T).encode`, eliminating whitespace and key-order bias. Formatting sensitivity (`typical_report_pretty`, 2-space indented), key-order sensitivity (`typical_report_shuffled`, `wide64_shuffled`), and diagnostic tracking overhead (`typical_report_diag`: `ours(null)` vs `ours(diag)`) are measured on explicit separate rows.
-- **Matched null serialization:** Structs with optional fields (`Finding`, `ApiItem`) configure `lalinsky`'s `jsonFormat()` with `.omit_null_fields = false` so `json.zig` and `lalinsky` encode exact byte-for-byte lengths on every workload.
-- **Warmup semantic equivalence:** Before timing any workload, `bench/bench_compare.zig` asserts bit-exact deep equality (`@bitCast` on floats) across `json.zig`, `lalinsky`, and `std.json` decodes, byte-for-byte identical encoded output between `ours` and `ours_valid_utf8`, exact encoded byte-length equality with `lalinsky`, and valid round-trip decoding for all engines.
+- **Canonical primary inputs:** Every primary workload uses strictly minified (0-whitespace) declaration-order JSON emitted via `codec.Json(T).encode`, eliminating whitespace and key-order bias. Formatting sensitivity (`typical_report_pretty`, 2-space indented), key-order sensitivity (`typical_report_shuffled`, `wide64_shuffled`), and diagnostic tracking overhead (`typical_report_diag`: `ours(null)` vs `ours(diag)`) are measured on explicit separate rows.
+- **Matched null serialization:** Structs with optional fields (`Finding`, `ApiItem`) configure `lalinsky`'s `jsonFormat()` with `.omit_null_fields = false` so `codec.zig` and `lalinsky` encode exact byte-for-byte lengths on every workload.
+- **Warmup semantic equivalence:** Before timing any workload, `bench/bench_compare.zig` asserts bit-exact deep equality (`@bitCast` on floats) across `codec.zig`, `lalinsky`, and `std.json` decodes, byte-for-byte identical encoded output between `ours` and `ours_valid_utf8`, exact encoded byte-length equality with `lalinsky`, and valid round-trip decoding for all engines.
 - **Allocator & writer realism:** Single-object rows use a warm `ArenaAllocator` reset between iterations; `api_list_1000_cold_smp` measures un-pooled real-allocator decode on `std.heap.smp_allocator` (both warm and cold `Workspace`); `slab_1000` packs 1,000 minified `Report` objects into one unreset arena to measure throughput, allocation count, remaps, and retained memory (`KiB`); `stream_256_*` encodes through a 256-byte fixed draining `*std.Io.Writer` sink with a byte-touching checksum to exercise real streaming flushes.
 - **Dual UTF-8 encode modes (strict vs trusted):**
   - **Strict UTF-8 (`ours`, default `C.encode` / `EncodeOptions{ .validate_utf8 = true }`):** Strictly validates RFC 3629 UTF-8 on every string and returns `error.InvalidText` on ill-formed bytes. Pure-ASCII strings pay zero validation overhead (signed-`i8 < 0x20` SIMD screening), while dense non-ASCII payloads (`raw_utf8_prose`) run our fused single-pass Keiser–Lemire SIMD validator.
@@ -39,7 +39,7 @@
 
 Measured on Linux `x86_64` (`AMD Ryzen 7 255`, Zen 4, AVX2 + BMI2, Zig `0.17.1`, `-Doptimize=ReleaseFast`) against [`lalinsky/json.zig`](https://github.com/lalinsky/json.zig/tree/443bd1c303d75700f769084d82de42628db3b7eb) (`443bd1c3`) and Zig `std.json`.
 
-- **Native (`-Dcpu=native`, 32B AVX2):** Measured directly on the standalone `json.zig` repository (including NEON + short-enum literal matching).
+- **Native (`-Dcpu=native`, 32B AVX2):** Measured directly on the standalone `codec.zig` repository (including NEON + short-enum literal matching).
 - **Portable (`-Dcpu=x86_64`, 16B baseline SSE2, no AVX2/SSSE3/BMI2):** Baseline reference measured on the same machine prior to the short-enum update.
 
 ### Decode Throughput & Memory (Linux `x86_64`, `ReleaseFast`)
@@ -66,7 +66,7 @@ Measured on Linux `x86_64` (`AMD Ryzen 7 255`, Zen 4, AVX2 + BMI2, Zig `0.17.1`,
 | `tagged_batch_late` | 1,256 | 695.0 MiB/s (1.72 µs) | — | — | *0.99× vs lal tag-first* | 673.4 MiB/s (1.78 µs) | — | *0.95× vs lal tag-first* | **1 / 0** |
 | `slab_1000` (unreset arena) | 427,000 | **1,108.5 MiB/s** (367.36 µs) | 777.0 MiB/s | 308.2 MiB/s | **1.43×** | **1,199.3 MiB/s** (339.54 µs) | 789.4 MiB/s | **1.52×** | **1,000 / 0 (272.5 KiB)** vs 13,000 / 2,000 (624.0 KiB) |
 
-> **Allocation & RAM advantage (`slab_1000`):** Packing 1,000 `Report` objects into one unreset arena retains **272.5 KiB** (`1,000 / 0` allocs/remaps) with `json.zig`, compared to **624.0 KiB** (`13,000 / 2,000`) with `lalinsky/json.zig` (**2.29× less RAM**) and **292.4 KiB** (`2,026 / 2,000`) with `std.json`.
+> **Allocation & RAM advantage (`slab_1000`):** Packing 1,000 `Report` objects into one unreset arena retains **272.5 KiB** (`1,000 / 0` allocs/remaps) with `codec.zig`, compared to **624.0 KiB** (`13,000 / 2,000`) with `lalinsky/json.zig` (**2.29× less RAM**) and **292.4 KiB** (`2,026 / 2,000`) with `std.json`.
 
 ---
 
@@ -126,7 +126,7 @@ Both modes are shown side-by-side: **Strict (`ours`)** validates RFC 3629 UTF-8 
 
 On Apple M4, adding AArch64 NEON `SHRN` scanning and short-enum literal matching increased decode throughput by **15.2% on fixed structs**, **24.7% on small answers**, and **13.6% on the warm 1,000-item API list** relative to the previous revision. Mixed integer decoding fell 1.3%. Strict UTF-8 prose encoding improved 17.7% in memory and 10.1% through a 256-byte writer. The largest strict encode drop in the table was 1.9% on streaming ASCII.
 
-Against [`lalinsky/json.zig`](https://github.com/lalinsky/json.zig/tree/443bd1c303d75700f769084d82de42628db3b7eb), `json.zig` had higher median throughput on **12 of 17** comparable decodes, **14 of 16** strict encodes, and **16 of 16** trusted encodes. Both strict losses were on raw UTF-8 prose. The late discriminator has no equivalent Lalinsky decode. Allocation and remap counts were unchanged across builds.
+Against [`lalinsky/json.zig`](https://github.com/lalinsky/json.zig/tree/443bd1c303d75700f769084d82de42628db3b7eb), `codec.zig` had higher median throughput on **12 of 17** comparable decodes, **14 of 16** strict encodes, and **16 of 16** trusted encodes. Both strict losses were on raw UTF-8 prose. The late discriminator has no equivalent Lalinsky decode. Allocation and remap counts were unchanged across builds.
 
 ### How to Read the M4 Results
 

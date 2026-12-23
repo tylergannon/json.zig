@@ -1,21 +1,22 @@
-//! Example CLI for json.zig. It is the library's proof of work: every command runs the public
+//! Example CLI for codec.zig. It is the library's proof of work: every command runs the public
 //! API on real input and prints what a caller would get.
 //!
-//!   json-example types
-//!   json-example schema  <type> [--keywords]
-//!   json-example check   <type> [file]
-//!   json-example convert <type> [file]
-//!   json-example batch   <type>
-//!   json-example generate <type> <count> <seed>
+//!   codec-example types
+//!   codec-example schema  <type> [--keywords]
+//!   codec-example check   <type> [file]
+//!   codec-example convert <type> [file]
+//!   codec-example toon    <type> [file] [--delimiter comma|tab|pipe] [--indent N]
+//!   codec-example batch   <type>
+//!   codec-example generate <type> <count> <seed>
 //!
-//! `check` and `convert` read `file`, or standard input when no file is given.
+//! `check`, `convert` and `toon` read `file`, or standard input when no file is given.
 const std = @import("std");
-const json = @import("json");
+const codec = @import("codec");
 const fixtures = @import("fixtures");
 const types = @import("types.zig");
 
 const usage =
-    \\usage: json-example <command> [arguments]
+    \\usage: codec-example <command> [arguments]
     \\
     \\  types                        List the example types.
     \\  schema  <type> [--keywords]  Write the JSON Schema for a type. --keywords also emits
@@ -24,17 +25,21 @@ const usage =
     \\                               byte offset and path of the first error.
     \\  convert <type> [file]        Decode JSON into the Zig type and write it back in
     \\                               canonical form: minified, declared field order.
-    \\  batch   <type>               Read one JSON document per line from standard input. For
+    \\  toon    <type> [file] [--delimiter comma|tab|pipe] [--indent N]
+    \\                               Decode JSON into the Zig type and write it as TOON.
+    \\  batch   <type> [--toon] [--delimiter comma|tab|pipe] [--indent N]
+    \\                               Read one JSON document per line from standard input. For
     \\                               each, print "ok<TAB>canonical JSON" or "invalid<TAB>reason".
+    \\                               With --toon, a third column holds the TOON, as a JSON string.
     \\  generate <type> <count> <seed>
     \\                               Encode <count> random values of a type, one per line.
     \\
-    \\check and convert read standard input when no file is given.
+    \\check, convert and toon read standard input when no file is given.
     \\Exit status: 0 success, 1 the JSON does not fit the type, 2 bad usage or unreadable input.
     \\
 ;
 
-const Command = enum { schema, check, convert, batch, generate };
+const Command = enum { schema, check, convert, toon, batch, generate };
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -81,12 +86,12 @@ fn run(arena: std.mem.Allocator, io: std.Io, args: []const [:0]const u8, out: *s
             return runTyped(entry.Type, command, arena, io, args[2..], out, err);
         }
     }
-    try err.print("error: unknown type '{s}'; run 'json-example types'\n", .{args[1]});
+    try err.print("error: unknown type '{s}'; run 'codec-example types'\n", .{args[1]});
     return 2;
 }
 
 fn runTyped(comptime T: type, command: Command, arena: std.mem.Allocator, io: std.Io, rest: []const [:0]const u8, out: *std.Io.Writer, err: *std.Io.Writer) !u8 {
-    const C = json.Codec(T);
+    const C = codec.Json(T);
 
     if (command == .schema) {
         const keywords = rest.len > 0 and std.mem.eql(u8, rest[0], "--keywords");
@@ -99,7 +104,39 @@ fn runTyped(comptime T: type, command: Command, arena: std.mem.Allocator, io: st
         return 0;
     }
 
-    if (command == .batch) return runBatch(T, arena, io, out);
+    // Flags for `toon` and `batch`; what is left over is the input file.
+    var toon_options: codec.ToonOptions = .{};
+    var batch_toon = false;
+    var file: ?[]const u8 = null;
+    if (command == .toon or command == .batch or command == .check or command == .convert) {
+        var i: usize = 0;
+        while (i < rest.len) : (i += 1) {
+            const arg: []const u8 = rest[i];
+            if (std.mem.eql(u8, arg, "--toon")) {
+                batch_toon = true;
+            } else if (std.mem.eql(u8, arg, "--delimiter") and i + 1 < rest.len) {
+                i += 1;
+                toon_options.delimiter = std.meta.stringToEnum(codec.ToonDelimiter, rest[i]) orelse {
+                    try err.print("error: unknown delimiter '{s}'; use comma, tab or pipe\n", .{rest[i]});
+                    return 2;
+                };
+            } else if (std.mem.eql(u8, arg, "--indent") and i + 1 < rest.len) {
+                i += 1;
+                toon_options.indent = try std.fmt.parseInt(u8, rest[i], 10);
+                if (toon_options.indent == 0) {
+                    try err.writeAll("error: --indent must be at least 1\n");
+                    return 2;
+                }
+            } else if (std.mem.startsWith(u8, arg, "--")) {
+                try err.print("error: unknown option '{s}'\n", .{arg});
+                return 2;
+            } else {
+                file = arg;
+            }
+        }
+    }
+
+    if (command == .batch) return runBatch(T, arena, io, out, if (batch_toon) toon_options else null);
     if (command == .generate) {
         if (rest.len < 2) {
             try err.writeAll("error: generate needs <count> <seed>\n");
@@ -108,8 +145,8 @@ fn runTyped(comptime T: type, command: Command, arena: std.mem.Allocator, io: st
         return runGenerate(T, arena, try std.fmt.parseInt(usize, rest[0], 10), try std.fmt.parseInt(u64, rest[1], 10), out);
     }
 
-    const input = if (rest.len > 0)
-        try std.Io.Dir.cwd().readFileAlloc(io, rest[0], arena, .unlimited)
+    const input = if (file) |path|
+        try std.Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited)
     else blk: {
         var in_buf: [4096]u8 = undefined;
         var stdin = std.Io.File.stdin().readerStreaming(io, &in_buf);
@@ -118,10 +155,10 @@ fn runTyped(comptime T: type, command: Command, arena: std.mem.Allocator, io: st
 
     // The decoded value lives in `arena`, which the process frees on exit. The workspace is
     // scratch space for decoding; an expandable one works for every type, recursive ones too.
-    var workspace = json.ExpandableWorkspace(usize).init(arena);
+    var workspace = codec.ExpandableWorkspace(usize).init(arena);
     defer workspace.deinit();
-    var segments: [32]json.Segment = undefined;
-    var diagnostic: json.Diagnostic = .{ .storage = &segments };
+    var segments: [32]codec.Segment = undefined;
+    var diagnostic: codec.Diagnostic = .{ .storage = &segments };
 
     const value = C.decodeWithWorkspace(arena, &workspace, input, &diagnostic) catch |e| {
         switch (e) {
@@ -144,20 +181,25 @@ fn runTyped(comptime T: type, command: Command, arena: std.mem.Allocator, io: st
             try C.encode(out, value);
             try out.writeByte('\n');
         },
+        .toon => {
+            // TOON has no trailing newline; the CLI adds one so the output ends a line.
+            try codec.Toon(T).encodeWithOptions(out, value, toon_options);
+            try out.writeByte('\n');
+        },
         .schema, .batch, .generate => unreachable,
     }
     return 0;
 }
 
-fn runBatch(comptime T: type, gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !u8 {
-    const C = json.Codec(T);
+fn runBatch(comptime T: type, gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, toon: ?codec.ToonOptions) !u8 {
+    const C = codec.Json(T);
     var in_buf: [4096]u8 = undefined;
     var stdin = std.Io.File.stdin().readerStreaming(io, &in_buf);
     const all_input = try stdin.interface.allocRemaining(gpa, .unlimited);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var workspace = json.ExpandableWorkspace(usize).init(gpa);
+    var workspace = codec.ExpandableWorkspace(usize).init(gpa);
     defer workspace.deinit();
 
     var lines = std.mem.splitScalar(u8, all_input, '\n');
@@ -167,6 +209,13 @@ fn runBatch(comptime T: type, gpa: std.mem.Allocator, io: std.Io, out: *std.Io.W
         if (C.decodeWithWorkspace(arena.allocator(), &workspace, line, null)) |value| {
             try out.writeAll("ok\t");
             try C.encode(out, value);
+            if (toon) |options| {
+                // TOON spans lines, so it travels as a JSON string.
+                var text: std.Io.Writer.Allocating = .init(arena.allocator());
+                try codec.Toon(T).encodeWithOptions(&text.writer, value, options);
+                try out.writeByte('\t');
+                try codec.Json([]const u8).encode(out, text.written());
+            }
             try out.writeByte('\n');
         } else |e| {
             try out.print("invalid\t{t}\n", .{e});
@@ -177,7 +226,7 @@ fn runBatch(comptime T: type, gpa: std.mem.Allocator, io: std.Io, out: *std.Io.W
 
 fn runGenerate(comptime T: type, gpa: std.mem.Allocator, count: usize, seed: u64, out: *std.Io.Writer) !u8 {
     if (comptime containsMap(T)) return error.GenerateDoesNotSupportMaps;
-    const C = json.Codec(T);
+    const C = codec.Json(T);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     for (0..count) |i| {
@@ -195,7 +244,7 @@ fn runGenerate(comptime T: type, gpa: std.mem.Allocator, count: usize, seed: u64
     return 0;
 }
 
-/// The fixture generator has no notion of `json.Map`.
+/// The fixture generator has no notion of `codec.Map`.
 fn containsMap(comptime T: type) bool {
     return switch (@typeInfo(T)) {
         .@"struct" => |s| blk: {
@@ -217,7 +266,7 @@ fn containsMapShallow(comptime F: type, comptime Parent: type) bool {
     };
 }
 
-fn writePath(w: *std.Io.Writer, path: []const json.Segment) !void {
+fn writePath(w: *std.Io.Writer, path: []const codec.Segment) !void {
     if (path.len == 0) return w.writeAll("(root)");
     for (path) |segment| switch (segment) {
         .field => |name| try w.print(".{s}", .{name}),

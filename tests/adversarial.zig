@@ -1,6 +1,6 @@
 const std = @import("std");
 const testing = std.testing;
-const codec = @import("json");
+const codec = @import("codec");
 const fixtures = @import("fixtures");
 const types = fixtures.types;
 
@@ -39,7 +39,7 @@ fn expectDiagUntouched(diag: codec.Diagnostic, storage: []const codec.Segment) !
 }
 
 fn expectDepthLimit(comptime T: type, input: []const u8) !void {
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var ews = codec.ExpandableWorkspace(usize).init(testing.allocator);
     defer ews.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -148,7 +148,7 @@ test "adversarial 10,000 consecutive '[' and '{' and alternating nesting bombs r
 
     // Raw 10,000 '[' / '{' / '[{[{' / '{"a":' on every representative type: never panics or overflows stack!
     inline for (.{ types.Point, types.Matrix, types.Tensor, types.Node, types.Expression, types.TaggedReport, types.Polygon, LateProbeTarget }) |T| {
-        const C = codec.Codec(T);
+        const C = codec.Json(T);
         var ews = codec.ExpandableWorkspace(usize).init(testing.allocator);
         defer ews.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -176,7 +176,7 @@ test "adversarial depth boundary across Node, probe skipValue, and SIMD nested_a
     // Node 31 `{` (depth 63) -> `children: [` (depth 64) -> `]` -> VALID!
     // Node 32 `{` (depth 65) -> DepthLimit!
     {
-        const C = codec.Codec(types.Node);
+        const C = codec.Json(types.Node);
         var ews = codec.ExpandableWorkspace(usize).init(testing.allocator);
         defer ews.deinit();
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -251,7 +251,7 @@ fn testAllTruncations(comptime T: type, seed: u64) !void {
         .unicode_escapes = (seed & 1) != 0,
     });
 
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var ews = codec.ExpandableWorkspace(usize).init(testing.allocator);
     defer ews.deinit();
 
@@ -360,7 +360,7 @@ fn mutateJson(allocator: std.mem.Allocator, rng: std.Random, base: []const u8) !
 }
 
 fn runMutations(comptime T: type, count: usize) !void {
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var ews = codec.ExpandableWorkspace(usize).init(testing.allocator);
     defer ews.deinit();
     var gen_arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -423,9 +423,9 @@ test "adversarial seeded byte and structural mutations never panic, leak, or cor
 
 test "short enum tokens preserve escaped values and diagnostics at every truncation" {
     const Status = enum { ready, busy, failed };
-    const Fast = codec.Codec(struct { status: Status });
+    const Fast = codec.Json(struct { status: Status });
     // Five tags force the general name reader without changing the longest name.
-    const General = codec.Codec(struct { status: enum { ready, busy, failed, idle, done } });
+    const General = codec.Json(struct { status: enum { ready, busy, failed, idle, done } });
     const tags = [_][]const u8{
         "ready", "busy",  "failed", "\\u0072eady", "\\u0062usy", "fa\\u0069led",
         "Busy",  "busyx", "bus",    "\\uD800",     "bad\\q",     "\xff",
@@ -459,7 +459,7 @@ test "short enum tokens preserve escaped values and diagnostics at every truncat
 
 test "adversarial malformed UTF-8, surrogates, control chars, escapes, and overlong keys" {
     const StrBox = struct { s: []const u8 };
-    const CS = codec.Codec(StrBox);
+    const CS = codec.Json(StrBox);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
@@ -580,14 +580,14 @@ test "adversarial malformed and extreme numbers" {
     for (bad_nums) |tok| {
         const wire = try std.fmt.allocPrint(testing.allocator, "{{\"v\":{s}}}", .{tok});
         defer testing.allocator.free(wire);
-        try testing.expect(std.meta.isError(codec.Codec(FBox).decode(testing.allocator, wire, null)));
-        try testing.expect(std.meta.isError(codec.Codec(IBox).decode(testing.allocator, wire, null)));
-        try testing.expect(std.meta.isError(codec.Codec(UBox).decode(testing.allocator, wire, null)));
+        try testing.expect(std.meta.isError(codec.Json(FBox).decode(testing.allocator, wire, null)));
+        try testing.expect(std.meta.isError(codec.Json(IBox).decode(testing.allocator, wire, null)));
+        try testing.expect(std.meta.isError(codec.Json(UBox).decode(testing.allocator, wire, null)));
     }
 
     // Extreme float overflows -> OutOfRange
-    try testing.expectError(error.OutOfRange, codec.Codec(FBox).decode(testing.allocator, "{\"v\":1e99999}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(FBox).decode(testing.allocator, "{\"v\":-1e99999}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(FBox).decode(testing.allocator, "{\"v\":1e99999}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(FBox).decode(testing.allocator, "{\"v\":-1e99999}", null));
 
     // 100-digit integer -> OutOfRange
     var big_int = std.Io.Writer.Allocating.init(testing.allocator);
@@ -597,8 +597,8 @@ test "adversarial malformed and extreme numbers" {
     try big_int.writer.writeByte('}');
     const big_wire = try big_int.toOwnedSlice();
     defer testing.allocator.free(big_wire);
-    try testing.expectError(error.OutOfRange, codec.Codec(IBox).decode(testing.allocator, big_wire, null));
-    try testing.expectError(error.OutOfRange, codec.Codec(UBox).decode(testing.allocator, big_wire, null));
+    try testing.expectError(error.OutOfRange, codec.Json(IBox).decode(testing.allocator, big_wire, null));
+    try testing.expectError(error.OutOfRange, codec.Json(UBox).decode(testing.allocator, big_wire, null));
 }
 
 // ============================================================================
@@ -607,7 +607,7 @@ test "adversarial malformed and extreme numbers" {
 
 test "adversarial SIMD numeric_array, nested_array corner cases, and unpadded lengths 0..64" {
     const NumArr = struct { a: []const i32 };
-    const CN = codec.Codec(NumArr);
+    const CN = codec.Json(NumArr);
     var nws: CN.Workspace = .{};
     defer nws.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -633,7 +633,7 @@ test "adversarial SIMD numeric_array, nested_array corner cases, and unpadded le
     }
 
     // Bare backslash outside quotes at every offset 0..36 in SIMD nested_array
-    const CP = codec.Codec(types.Polygon);
+    const CP = codec.Json(types.Polygon);
     var pws: CP.Workspace = .{};
     defer pws.deinit();
     for (0..36) |pad| {
@@ -649,7 +649,7 @@ test "adversarial SIMD numeric_array, nested_array corner cases, and unpadded le
 
     // Exact unpadded tail lengths 0..64 of malformed inputs
     const StrBox = struct { s: []const u8 };
-    const CS = codec.Codec(StrBox);
+    const CS = codec.Json(StrBox);
     for (0..65) |len| {
         const buf = try testing.allocator.alloc(u8, len);
         defer testing.allocator.free(buf);
@@ -667,7 +667,7 @@ test "adversarial SIMD numeric_array, nested_array corner cases, and unpadded le
 // ============================================================================
 
 test "adversarial FixedWorkspace PlanFull sweep and FailingAllocator OOM sweep" {
-    const C = codec.Codec(types.TaggedReport);
+    const C = codec.Json(types.TaggedReport);
     const wire =
         \\{"recommendations":[{"line":7,"message":"ab"}],"note":{"message":"\u0063d","type":"warning"},"evidence":{"payload":["12","34"],"type":"labels"},"findings":[{"message":"ef","line":8}],"title":"gh","revision":1}
     ;
@@ -779,7 +779,7 @@ fn testEncodeWithSmallBuf(allocator: std.mem.Allocator, s: []const u8, buf_size:
     };
     defer sink.out.deinit(allocator);
 
-    const res = codec.Codec([]const u8).encode(&sink.writer, s);
+    const res = codec.Json([]const u8).encode(&sink.writer, s);
     if (!expect_valid) {
         try testing.expectError(error.InvalidText, res);
     } else {
@@ -789,7 +789,7 @@ fn testEncodeWithSmallBuf(allocator: std.mem.Allocator, s: []const u8, buf_size:
         defer arena.deinit();
         var ews = codec.ExpandableWorkspace(usize).init(allocator);
         defer ews.deinit();
-        const decoded = try codec.Codec([]const u8).decodeWithWorkspace(arena.allocator(), &ews, sink.out.items, null);
+        const decoded = try codec.Json([]const u8).decodeWithWorkspace(arena.allocator(), &ews, sink.out.items, null);
         try testing.expectEqualStrings(s, decoded);
     }
 }
@@ -884,12 +884,12 @@ test "adversarial UTF-8 invalid-sequence boundary sweep at offsets 0..68 across 
                 var diag: codec.Diagnostic = .{ .storage = &segs };
                 try testing.expectError(
                     error.InvalidText,
-                    codec.Codec([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_str, &diag),
+                    codec.Json([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_str, &diag),
                 );
                 try testing.expectEqual(1 + offset, diag.offset);
                 try testing.expectError(
                     error.InvalidText,
-                    codec.Codec([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_str, null),
+                    codec.Json([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_str, null),
                 );
 
                 // Decode text-only 1-pass (`{"s":"..."}`) -> exact diag.offset
@@ -901,9 +901,9 @@ test "adversarial UTF-8 invalid-sequence boundary sweep at offsets 0..68 across 
                 const j_obj = try allocator.dupe(u8, json_buf[0 .. pfx_obj.len + total + 2]);
                 defer allocator.free(j_obj);
 
-                try testing.expectError(error.InvalidText, codec.Codec(TextOnly).decode(arena.allocator(), j_obj, &diag));
+                try testing.expectError(error.InvalidText, codec.Json(TextOnly).decode(arena.allocator(), j_obj, &diag));
                 try testing.expectEqual(pfx_obj.len + offset, diag.offset);
-                try testing.expectError(error.InvalidText, codec.Codec(TextOnly).decode(arena.allocator(), j_obj, null));
+                try testing.expectError(error.InvalidText, codec.Json(TextOnly).decode(arena.allocator(), j_obj, null));
 
                 // Decode `decodeName` key path (`{"...":1}`) -> exact diag.offset
                 json_buf[0] = '{';
@@ -913,9 +913,9 @@ test "adversarial UTF-8 invalid-sequence boundary sweep at offsets 0..68 across 
                 const j_key = try allocator.dupe(u8, json_buf[0 .. total + 6]);
                 defer allocator.free(j_key);
 
-                try testing.expectError(error.InvalidText, codec.Codec(KeyStruct).decode(arena.allocator(), j_key, &diag));
+                try testing.expectError(error.InvalidText, codec.Json(KeyStruct).decode(arena.allocator(), j_key, &diag));
                 try testing.expectEqual(2 + offset, diag.offset);
-                try testing.expectError(error.InvalidText, codec.Codec(KeyStruct).decode(arena.allocator(), j_key, null));
+                try testing.expectError(error.InvalidText, codec.Json(KeyStruct).decode(arena.allocator(), j_key, null));
             }
 
             // 2. Valid multibyte prefix + escaped prefix at SIMD chunk boundaries
@@ -941,7 +941,7 @@ test "adversarial UTF-8 invalid-sequence boundary sweep at offsets 0..68 across 
                 var diag: codec.Diagnostic = .{ .storage = &segs };
                 try testing.expectError(
                     error.InvalidText,
-                    codec.Codec([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_mb, &diag),
+                    codec.Json([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_mb, &diag),
                 );
                 try testing.expectEqual(1 + offset, diag.offset);
 
@@ -955,7 +955,7 @@ test "adversarial UTF-8 invalid-sequence boundary sweep at offsets 0..68 across 
                 defer allocator.free(j_esc);
                 try testing.expectError(
                     error.InvalidText,
-                    codec.Codec([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_esc, &diag),
+                    codec.Json([]const u8).decodeWithWorkspace(arena.allocator(), &ews, j_esc, &diag),
                 );
                 try testing.expectEqual(esc_pfx.len + offset, diag.offset);
             }
@@ -1065,8 +1065,8 @@ test "adversarial Cursor(false) vs Cursor(true) differential parity across mutat
             var segs: [8]codec.Segment = undefined;
             var d = makeSentinelDiag(&segs);
 
-            const r1 = codec.Codec(T).decodeWithWorkspace(a1.allocator(), &ews, mutated, &d);
-            const r2 = codec.Codec(T).decodeWithWorkspace(a2.allocator(), &ews, mutated, null);
+            const r1 = codec.Json(T).decodeWithWorkspace(a1.allocator(), &ews, mutated, &d);
+            const r2 = codec.Json(T).decodeWithWorkspace(a2.allocator(), &ews, mutated, null);
 
             if (r1) |v1| {
                 const v2 = try r2;

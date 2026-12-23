@@ -10,7 +10,7 @@ pub fn probeBudget(input_len: usize) usize {
     return @max(@as(usize, 64 * 1024), input_len *| 32);
 }
 
-/// Owned per-type workspace exposed as `Codec(T).Workspace`.
+/// Owned per-type workspace exposed as `Json(T).Workspace`.
 /// Owns ONLY facts + name buffer; Cursor and Buckets live on the call stack.
 pub fn Workspace(comptime bounds: meta.Bounds, comptime max_name_bytes: usize) type {
     const C = bounds.Cell();

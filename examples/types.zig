@@ -1,6 +1,7 @@
 //! The types the example CLI works with. Each one is an ordinary Zig declaration; the CLI
-//! writes its schema, validates JSON against it, and converts JSON through it.
-const json = @import("json");
+//! writes its schema, validates JSON against it, and converts JSON through it to canonical
+//! JSON or to TOON.
+const codec = @import("codec");
 
 /// A code review verdict: enums, a bounded list, optional text, integers and a float.
 pub const Review = struct {
@@ -64,7 +65,61 @@ pub const Tree = struct {
 /// A string-keyed map. Its schema needs `additionalProperties` with a schema, which only
 /// Gemini accepts.
 pub const Env = struct {
-    vars: json.Map([]const u8),
+    vars: codec.Map([]const u8),
+};
+
+/// What a command-line tool might print for an agent: counts up front, a short table of items,
+/// and what to run next. In TOON the items take one line each, with the keys stated once.
+pub const Issues = struct {
+    repo: []const u8,
+    open: u32,
+    closed: u32,
+    items: []const struct {
+        number: u32,
+        title: []const u8,
+        state: enum { open, closed },
+        author: []const u8,
+    },
+    next: []const []const u8,
+};
+
+/// Every layout TOON chooses between. Which one a field gets can depend on the values:
+/// `vehicles` is a table only while every vehicle has a dock or none has; `shapes` only while
+/// its shapes have the same keys; `matrix` only while its rows have the same keys, in any
+/// order.
+pub const Fleet = struct {
+    pub const Point = struct { x: f64, y: f64 };
+
+    pub const Vehicle = struct {
+        id: u32,
+        name: []const u8,
+        at: Point,
+        dock: ?Point,
+        note: ?[]const u8,
+    };
+
+    vehicles: []const Vehicle,
+    depots: codec.Map(Point),
+    route: struct { from: Point, to: Point },
+    matrix: codec.Map(codec.Map(f64)),
+    shapes: []const Drawing.Shape,
+    grid: []const []const i32,
+    notes: []const ?[]const u8,
+};
+
+/// Fields that are left out when null. Members are rows of one table only while they have the
+/// same fields present.
+pub const Crew = struct {
+    pub const Member = struct {
+        pub const json_schema = .{ .require_nullable_fields = false };
+
+        name: []const u8,
+        callsign: ?[]const u8,
+        home: ?Fleet.Point,
+    };
+
+    members: []const Member,
+    by_role: codec.Map(Member),
 };
 
 /// Shapes with no fields of their own. The proof harness uses them to run arbitrary JSON
@@ -74,7 +129,7 @@ pub const Numbers = []const f64;
 pub const Integers = []const i64;
 pub const Flags = []const ?bool;
 pub const Grid = []const []const f64;
-pub const Dict = json.Map([]const u8);
+pub const Dict = codec.Map([]const u8);
 
 pub const Entry = struct { name: []const u8, Type: type, portable: bool };
 
@@ -86,6 +141,9 @@ pub const all = [_]Entry{
     .{ .name = "order", .Type = Order, .portable = true },
     .{ .name = "tree", .Type = Tree, .portable = false },
     .{ .name = "env", .Type = Env, .portable = false },
+    .{ .name = "issues", .Type = Issues, .portable = true },
+    .{ .name = "fleet", .Type = Fleet, .portable = false },
+    .{ .name = "crew", .Type = Crew, .portable = false },
     .{ .name = "strings", .Type = Strings, .portable = false },
     .{ .name = "numbers", .Type = Numbers, .portable = false },
     .{ .name = "integers", .Type = Integers, .portable = false },

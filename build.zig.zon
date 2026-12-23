@@ -1,6 +1,6 @@
 .{
-    .name = .json,
-    .fingerprint = 0x6b072545ddd27c49,
+    .name = .codec,
+    .fingerprint = 0xf81ad12900f9426f,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
@@ -8,6 +8,7 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "examples",
         "LICENSE",
         "README.md",
     },

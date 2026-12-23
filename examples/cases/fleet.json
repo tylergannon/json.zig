@@ -1,0 +1,21 @@
+{
+  "vehicles": [
+    { "id": 1, "name": "Otter", "at": { "x": 1.5, "y": -2 }, "dock": { "x": 0, "y": 0 }, "note": "charging" },
+    { "id": 2, "name": "Heron, the second", "at": { "x": 1e21, "y": 0.000001 }, "dock": { "x": 4, "y": 0.5 }, "note": "due 09:30" }
+  ],
+  "depots": {
+    "north": { "x": 0, "y": 10 },
+    "south gate": { "x": 0, "y": -10 }
+  },
+  "route": { "from": { "x": 0, "y": 0 }, "to": { "x": 3, "y": 4 } },
+  "matrix": {
+    "otter": { "km": 12.5, "stops": 3 },
+    "heron": { "stops": 7, "km": 40 }
+  },
+  "shapes": [
+    { "type": "circle", "radius": 1 },
+    { "type": "circle", "radius": 2.5 }
+  ],
+  "grid": [[1, 2, 3], [], [4]],
+  "notes": ["true", null, "- not a list item", "plain text", ""]
+}

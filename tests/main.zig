@@ -1,6 +1,6 @@
 const std = @import("std");
 const testing = std.testing;
-const codec = @import("json");
+const codec = @import("codec");
 const fixtures = @import("fixtures");
 const types = fixtures.types;
 
@@ -82,21 +82,21 @@ const CountingAllocator = struct {
 fn encodeToSlice(comptime T: type, allocator: std.mem.Allocator, value: T) ![]u8 {
     var out = std.Io.Writer.Allocating.init(allocator);
     errdefer out.deinit();
-    try codec.Codec(T).encode(&out.writer, value);
+    try codec.Json(T).encode(&out.writer, value);
     return try out.toOwnedSlice();
 }
 
 fn encodeWithOptionsToSlice(comptime T: type, allocator: std.mem.Allocator, value: T, opts: codec.EncodeOptions) ![]u8 {
     var out = std.Io.Writer.Allocating.init(allocator);
     errdefer out.deinit();
-    try codec.Codec(T).encodeWithOptions(&out.writer, value, opts);
+    try codec.Json(T).encodeWithOptions(&out.writer, value, opts);
     return try out.toOwnedSlice();
 }
 
 fn schemaToSlice(comptime T: type, allocator: std.mem.Allocator, opts: codec.SchemaOptions) ![]u8 {
     var out = std.Io.Writer.Allocating.init(allocator);
     errdefer out.deinit();
-    try codec.Codec(T).writeSchema(&out.writer, opts);
+    try codec.Json(T).writeSchema(&out.writer, opts);
     return try out.toOwnedSlice();
 }
 
@@ -134,7 +134,7 @@ test "TaggedReport labels and codes exact decode, single block, all slices conta
         \\{"recommendations":[{"line":7,"message":"ab"}],"note":{"message":"\u0063d","type":"warning"},"evidence":{"payload":["12","34"],"type":"codes"},"findings":[{"message":"ef","line":8}],"title":"gh","revision":1}
     ;
 
-    const C = codec.Codec(types.TaggedReport);
+    const C = codec.Json(types.TaggedReport);
     var ws: C.Workspace = .{};
     defer ws.deinit();
 
@@ -200,7 +200,7 @@ test "TaggedReport labels and codes exact decode, single block, all slices conta
 }
 
 test "TaggedReport all field orders, first/middle/last tags, escaped keys and tags" {
-    const C = codec.Codec(types.TaggedReport);
+    const C = codec.Json(types.TaggedReport);
     var ws: C.Workspace = .{};
     defer ws.deinit();
 
@@ -245,29 +245,29 @@ test "Fixed structs and fixed union arms make zero allocations" {
     var counter = CountingAllocator{ .backing = testing.allocator };
 
     // Fixed struct via decode()
-    const pt = try codec.Codec(types.Point).decode(counter.allocator(), "{\"y\":2.5,\"visible\":true,\"x\":-1.25}", null);
+    const pt = try codec.Json(types.Point).decode(counter.allocator(), "{\"y\":2.5,\"visible\":true,\"x\":-1.25}", null);
     try testing.expectEqual(@as(f64, -1.25), pt.x);
     try testing.expectEqual(@as(f64, 2.5), pt.y);
     try testing.expect(pt.visible);
     try testing.expectEqual(@as(usize, 0), counter.alloc_count);
 
     // PureFixedUnion tag-first and tag-last
-    const pf1 = try codec.Codec(PureFixedUnion).decode(counter.allocator(), "{\"type\":\"one\",\"x\":10,\"y\":-20}", null);
+    const pf1 = try codec.Json(PureFixedUnion).decode(counter.allocator(), "{\"type\":\"one\",\"x\":10,\"y\":-20}", null);
     try testing.expectEqual(PureFixedUnion{ .one = .{ .x = 10, .y = -20 } }, pf1);
-    const pf2 = try codec.Codec(PureFixedUnion).decode(counter.allocator(), "{\"count\":99,\"flag\":false,\"type\":\"two\"}", null);
+    const pf2 = try codec.Json(PureFixedUnion).decode(counter.allocator(), "{\"count\":99,\"flag\":false,\"type\":\"two\"}", null);
     try testing.expectEqual(PureFixedUnion{ .two = .{ .flag = false, .count = 99 } }, pf2);
     try testing.expectEqual(@as(usize, 0), counter.alloc_count);
 
     // MixedUnion: tag-first fixed arm takes 1-pass fast path -> 0 allocs!
-    var ws: codec.Codec(MixedUnion).Workspace = .{};
+    var ws: codec.Json(MixedUnion).Workspace = .{};
     defer ws.deinit();
 
-    const m1 = try codec.Codec(MixedUnion).decodeWithWorkspace(counter.allocator(), &ws, "{\"type\":\"fixed_arm\",\"a\":7,\"b\":true}", null);
+    const m1 = try codec.Json(MixedUnion).decodeWithWorkspace(counter.allocator(), &ws, "{\"type\":\"fixed_arm\",\"a\":7,\"b\":true}", null);
     try testing.expectEqual(MixedUnion{ .fixed_arm = .{ .a = 7, .b = true } }, m1);
     try testing.expectEqual(@as(usize, 0), counter.alloc_count);
 
     // MixedUnion: late-tag fixed arm also produces 0-byte dynamic block -> 0 allocs!
-    const m2 = try codec.Codec(MixedUnion).decodeWithWorkspace(counter.allocator(), &ws, "{\"b\":false,\"a\":-3,\"type\":\"fixed_arm\"}", null);
+    const m2 = try codec.Json(MixedUnion).decodeWithWorkspace(counter.allocator(), &ws, "{\"b\":false,\"a\":-3,\"type\":\"fixed_arm\"}", null);
     try testing.expectEqual(MixedUnion{ .fixed_arm = .{ .a = -3, .b = false } }, m2);
     try testing.expectEqual(@as(usize, 0), counter.alloc_count);
 
@@ -276,7 +276,7 @@ test "Fixed structs and fixed union arms make zero allocations" {
     var diag = codec.Diagnostic{ .storage = &segs };
     try testing.expectError(
         error.DuplicateKey,
-        codec.Codec(MixedUnion).decodeWithWorkspace(counter.allocator(), &ws, "{\"type\":\"fixed_arm\",\"a\":1,\"type\":\"fixed_arm\",\"b\":true}", &diag),
+        codec.Json(MixedUnion).decodeWithWorkspace(counter.allocator(), &ws, "{\"type\":\"fixed_arm\",\"a\":1,\"type\":\"fixed_arm\",\"b\":true}", &diag),
     );
     try testing.expectEqual(codec.Reason.DuplicateKey, diag.reason);
 
@@ -284,14 +284,14 @@ test "Fixed structs and fixed union arms make zero allocations" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var dyn_counter = CountingAllocator{ .backing = arena.allocator() };
-    const m3 = try codec.Codec(MixedUnion).decodeWithWorkspace(dyn_counter.allocator(), &ws, "{\"type\":\"dyn_arm\",\"label\":\"hi\",\"items\":[1,2,3]}", null);
+    const m3 = try codec.Json(MixedUnion).decodeWithWorkspace(dyn_counter.allocator(), &ws, "{\"type\":\"dyn_arm\",\"label\":\"hi\",\"items\":[1,2,3]}", null);
     try testing.expectEqualStrings("hi", m3.dyn_arm.label);
     try testing.expectEqualSlices(u16, &.{ 1, 2, 3 }, m3.dyn_arm.items);
     try testing.expectEqual(@as(usize, 1), dyn_counter.alloc_count);
 
     // Zero-byte dynamic result (empty string + empty slice) makes 0 allocations!
     var zero_counter = CountingAllocator{ .backing = testing.allocator };
-    const m4 = try codec.Codec(MixedUnion).decodeWithWorkspace(zero_counter.allocator(), &ws, "{\"type\":\"dyn_arm\",\"label\":\"\",\"items\":[]}", null);
+    const m4 = try codec.Json(MixedUnion).decodeWithWorkspace(zero_counter.allocator(), &ws, "{\"type\":\"dyn_arm\",\"label\":\"\",\"items\":[]}", null);
     try testing.expectEqualStrings("", m4.dyn_arm.label);
     try testing.expectEqual(@as(usize, 0), m4.dyn_arm.items.len);
     try testing.expectEqual(@as(usize, 0), zero_counter.alloc_count);
@@ -321,7 +321,7 @@ const PropagatesExpandable = struct {
 };
 
 test "Codec Workspace fixed/expandable contracts, FixedWorkspace PlanFull, ExpandableWorkspace OOM" {
-    const CB = codec.Codec(BoundedList);
+    const CB = codec.Json(BoundedList);
     try testing.expect(CB.Workspace.is_fixed);
     var bws: CB.Workspace = .{};
     defer bws.deinit(); // no-op
@@ -336,11 +336,11 @@ test "Codec Workspace fixed/expandable contracts, FixedWorkspace PlanFull, Expan
     try testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4 }, bl2.items);
 
     // .scratch = .expandable propagates upward
-    const CP = codec.Codec(PropagatesExpandable);
+    const CP = codec.Json(PropagatesExpandable);
     try testing.expect(!CP.Workspace.is_fixed);
 
     // External FixedWorkspace: cells too small -> PlanFull (diag untouched!)
-    const CRep = codec.Codec(types.TaggedReport);
+    const CRep = codec.Json(types.TaggedReport);
     var segs: [8]codec.Segment = undefined;
     var diag = makeSentinelDiag(&segs);
     var tiny_cells: [2]usize = undefined;
@@ -417,7 +417,7 @@ test "errdefer frees single block and rewinds FixedBufferAllocator and ArenaAllo
 
     // Check TaggedReport ("99" enum)
     {
-        const C = codec.Codec(types.TaggedReport);
+        const C = codec.Json(types.TaggedReport);
         var ws: C.Workspace = .{};
         defer ws.deinit();
 
@@ -440,7 +440,7 @@ test "errdefer frees single block and rewinds FixedBufferAllocator and ArenaAllo
 
     // Check U7List (999 in u7)
     {
-        const C = codec.Codec(U7List);
+        const C = codec.Json(U7List);
         var ws: C.Workspace = .{};
         defer ws.deinit();
 
@@ -458,7 +458,7 @@ test "errdefer frees single block and rewinds FixedBufferAllocator and ArenaAllo
 
     // Check F64List ([01,1e+], [1,2,], [1 2])
     {
-        const C = codec.Codec(F64List);
+        const C = codec.Json(F64List);
         var ws: C.Workspace = .{};
         defer ws.deinit();
 
@@ -501,7 +501,7 @@ test "Exact byte offset, path segments, and depth for all WireErrors" {
         tag_u: types.CommonNote,
     };
 
-    const C = codec.Codec(DiagTarget);
+    const C = codec.Json(DiagTarget);
     var ws: C.Workspace = .{};
     defer ws.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -642,7 +642,7 @@ test "Exact byte offset, path segments, and depth for all WireErrors" {
 
 test "SIMD string_delivery, numeric_array, nested_array, and unpadded tails" {
     const StrBox = struct { s: []const u8 };
-    const CS = codec.Codec(StrBox);
+    const CS = codec.Json(StrBox);
 
     // Test every string length 0..64 in an exact heap-allocated (unpadded) input buffer
     for (0..65) |len| {
@@ -680,7 +680,7 @@ test "SIMD string_delivery, numeric_array, nested_array, and unpadded tails" {
 
     // SIMD flat numeric_array edge cases
     const NumBox = struct { a: []const i32 };
-    const CN = codec.Codec(NumBox);
+    const CN = codec.Json(NumBox);
     var nws: CN.Workspace = .{};
     defer nws.deinit();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -707,7 +707,7 @@ test "SIMD string_delivery, numeric_array, nested_array, and unpadded tails" {
     }
 
     // SIMD nested_array (unbounded slice of fixed struct Point)
-    const CP = codec.Codec(types.Polygon);
+    const CP = codec.Json(types.Polygon);
     var pws: CP.Workspace = .{};
     defer pws.deinit();
     const poly = try CP.decodeWithWorkspace(
@@ -735,7 +735,7 @@ test "SIMD string_delivery, numeric_array, nested_array, and unpadded tails" {
         pub const json_schema = .{ .fields = .{ .items = .{ .max_items = 0 } } };
         items: []const u16,
     };
-    const CZ = codec.Codec(ZeroMax);
+    const CZ = codec.Json(ZeroMax);
     const z0 = try CZ.decode(arena.allocator(), "{\"items\":[]}", null);
     try testing.expectEqual(@as(usize, 0), z0.items.len);
     var segs: [4]codec.Segment = undefined;
@@ -758,7 +758,7 @@ test "Direct recursion (Node), union recursion (Expression + ProbeLimit), mutual
 
     // Direct recursion: Node
     {
-        const C = codec.Codec(types.Node);
+        const C = codec.Json(types.Node);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         const ex = try fixtures.emit(types.Node, gen_arena.allocator(), .{
@@ -773,7 +773,7 @@ test "Direct recursion (Node), union recursion (Expression + ProbeLimit), mutual
 
     // Union recursion: Expression with ALL tags last
     {
-        const C = codec.Codec(types.Expression);
+        const C = codec.Json(types.Expression);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         const ex = try fixtures.emit(types.Expression, gen_arena.allocator(), .{
@@ -799,7 +799,7 @@ test "Direct recursion (Node), union recursion (Expression + ProbeLimit), mutual
             }
             break :blk T;
         };
-        const CD = codec.Codec(DeepU);
+        const CD = codec.Json(DeepU);
         var ws: CD.Workspace = .{};
         defer ws.deinit();
 
@@ -821,7 +821,7 @@ test "Direct recursion (Node), union recursion (Expression + ProbeLimit), mutual
 
     // Mutual recursion: Left / Right
     {
-        const C = codec.Codec(types.Left);
+        const C = codec.Json(types.Left);
         var ws = C.Workspace.init(testing.allocator);
         defer ws.deinit();
         const ex = try fixtures.emit(types.Left, gen_arena.allocator(), .{
@@ -851,7 +851,7 @@ fn Switch(comptime depth: usize, comptime flipped: bool) type {
 
 test "32-level keep/flip DAG compiles fast and decodes cleanly" {
     const Dag32 = Switch(32, false);
-    const C = codec.Codec(Dag32);
+    const C = codec.Json(Dag32);
     try testing.expect(C.Workspace.is_fixed);
 
     var buf = std.Io.Writer.Allocating.init(testing.allocator);
@@ -889,7 +889,7 @@ test "64-field and 256-field structs round-trip and reject missing/duplicate key
     defer out_arena.deinit();
 
     inline for (.{ types.Wide64, types.Wide256 }) |W| {
-        const C = codec.Codec(W);
+        const C = codec.Json(W);
         var ws: C.Workspace = .{};
         defer ws.deinit();
 
@@ -905,7 +905,7 @@ test "64-field and 256-field structs round-trip and reject missing/duplicate key
 }
 
 test "ZST slices, [0]E, and [N]u8" {
-    const C = codec.Codec(types.ZstHolder);
+    const C = codec.Json(types.ZstHolder);
     var ws: C.Workspace = .{};
     defer ws.deinit();
 
@@ -959,7 +959,7 @@ test "ZST slices, [0]E, and [N]u8" {
 }
 
 test "Odd-width 1-64 bit integers (-0, minInt, maxInt, OutOfRange, InvalidNumber)" {
-    const C = codec.Codec(types.OddInts);
+    const C = codec.Json(types.OddInts);
 
     // minInt + -0 for unsigned
     const min_json =
@@ -996,26 +996,26 @@ test "Odd-width 1-64 bit integers (-0, minInt, maxInt, OutOfRange, InvalidNumber
     const BoxI1 = struct { v: i1 };
     const BoxI64 = struct { v: i64 };
     const BoxU64 = struct { v: u64 };
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxU1).decode(testing.allocator, "{\"v\":2}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxU1).decode(testing.allocator, "{\"v\":-1}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxI1).decode(testing.allocator, "{\"v\":1}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxI1).decode(testing.allocator, "{\"v\":-2}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxI64).decode(testing.allocator, "{\"v\":9223372036854775808}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxI64).decode(testing.allocator, "{\"v\":-9223372036854775809}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxU64).decode(testing.allocator, "{\"v\":18446744073709551616}", null));
-    try testing.expectError(error.OutOfRange, codec.Codec(BoxU64).decode(testing.allocator, "{\"v\":-1}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxU1).decode(testing.allocator, "{\"v\":2}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxU1).decode(testing.allocator, "{\"v\":-1}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxI1).decode(testing.allocator, "{\"v\":1}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxI1).decode(testing.allocator, "{\"v\":-2}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxI64).decode(testing.allocator, "{\"v\":9223372036854775808}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxI64).decode(testing.allocator, "{\"v\":-9223372036854775809}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxU64).decode(testing.allocator, "{\"v\":18446744073709551616}", null));
+    try testing.expectError(error.OutOfRange, codec.Json(BoxU64).decode(testing.allocator, "{\"v\":-1}", null));
 
     // InvalidNumber checks
     for ([_][]const u8{ "01", "-01", "+1", "1.0", "1e2", ".5", "1.", "-" }) |bad| {
         const wire = try std.fmt.allocPrint(testing.allocator, "{{\"v\":{s}}}", .{bad});
         defer testing.allocator.free(wire);
-        try testing.expectError(error.InvalidNumber, codec.Codec(BoxI64).decode(testing.allocator, wire, null));
+        try testing.expectError(error.InvalidNumber, codec.Json(BoxI64).decode(testing.allocator, wire, null));
     }
 }
 
 test "Exact f32 and f64 rounding, signed zero, subnormals, long decimals, overflow" {
     const FBox = struct { a: f32, b: f64 };
-    const C = codec.Codec(FBox);
+    const C = codec.Json(FBox);
 
     // Signed zero preserved
     const z = try C.decode(testing.allocator, "{\"a\":-0.0,\"b\":-0}", null);
@@ -1084,13 +1084,13 @@ test "encode declaration order, discriminator first, null omission, error cases"
     const StrBox = struct { s: []const u8 };
     var dummy_buf: [64]u8 = undefined;
     var dummy_w = std.Io.Writer.fixed(&dummy_buf);
-    try testing.expectError(error.InvalidText, codec.Codec(StrBox).encode(&dummy_w, .{ .s = &.{ 0xff, 0xfe } }));
+    try testing.expectError(error.InvalidText, codec.Json(StrBox).encode(&dummy_w, .{ .s = &.{ 0xff, 0xfe } }));
 
     // Nonfinite floats rejected
     const FBox = struct { x: f64, y: f32 };
-    try testing.expectError(error.NonFinite, codec.Codec(FBox).encode(&dummy_w, .{ .x = std.math.nan(f64), .y = 0 }));
-    try testing.expectError(error.NonFinite, codec.Codec(FBox).encode(&dummy_w, .{ .x = std.math.inf(f64), .y = 0 }));
-    try testing.expectError(error.NonFinite, codec.Codec(FBox).encode(&dummy_w, .{ .x = 0, .y = -std.math.inf(f32) }));
+    try testing.expectError(error.NonFinite, codec.Json(FBox).encode(&dummy_w, .{ .x = std.math.nan(f64), .y = 0 }));
+    try testing.expectError(error.NonFinite, codec.Json(FBox).encode(&dummy_w, .{ .x = std.math.inf(f64), .y = 0 }));
+    try testing.expectError(error.NonFinite, codec.Json(FBox).encode(&dummy_w, .{ .x = 0, .y = -std.math.inf(f32) }));
 
     // max_depth = 64 -> error.DepthLimit on recursive Node
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -1104,7 +1104,7 @@ test "encode declaration order, discriminator first, null omission, error cases"
     }
     var out = std.Io.Writer.Allocating.init(testing.allocator);
     defer out.deinit();
-    try testing.expectError(error.DepthLimit, codec.Codec(types.Node).encode(&out.writer, node));
+    try testing.expectError(error.DepthLimit, codec.Json(types.Node).encode(&out.writer, node));
 }
 
 // ============================================================================
@@ -1380,13 +1380,13 @@ fn expectFloatZmijRoundTrip(comptime T: type, value: T) !void {
     try testing.expectEqualStrings(ref, encoded);
 
     // Bit-exact round-trip through codec.decode (preserving -0.0 sign bit)
-    const decoded = try codec.Codec(T).decode(testing.allocator, encoded, null);
+    const decoded = try codec.Json(T).decode(testing.allocator, encoded, null);
     try testing.expectEqual(@as(U, @bitCast(value)), @as(U, @bitCast(decoded)));
 }
 
 test "Extreme f32/f64 parse midpoints, overflow +1 ULP, 1000-digit, huge exponents, and Zmij round-trip" {
-    const C64 = codec.Codec(f64);
-    const C32 = codec.Codec(f32);
+    const C64 = codec.Json(f64);
+    const C32 = codec.Json(f32);
 
     // 768-digit exact 2^-1075 midpoint between 0 and f64 min subnormal (ties-to-even -> 0.0)
     const half_f64_min_exact = "2.4703282292062327208828439643411068618252990130716238221279284125033775363510437593264991818081799618989828234772285886546332835517796989819938739800539093906315035659515570226392290858392449105184435931802849936536152500319370457678249219365623669863658480757001585769269903706311928279558551332927834338409351978015531246597263579574622766465272827220056374006485499977096599470454020828166226237857393450736339007967761930577506740176324673600968951340535537458516661134223766678604162159680461914467291840300530057530849048765391711386591646239524912623653881879636239373280423891018672348497668235089863388587925628302755995657524455507255189313690836254779186948667994968324049705821028513185451396213837722826145437693412532098591327667236328125e-324";
@@ -1550,7 +1550,7 @@ test "Text-only 1-pass fast path: 0 allocs on empty/trailing, PlanFull/OOM diag 
         };
     };
 
-    const C = codec.Codec(TextOnlyComplex);
+    const C = codec.Json(TextOnlyComplex);
     var segs: [8]codec.Segment = undefined;
 
     // 1. Empty strings & omitted optional ?[]const u8 -> ZERO allocations!
@@ -1670,9 +1670,9 @@ test "Text-only 1-pass fast path: 0 allocs on empty/trailing, PlanFull/OOM diag 
 
 test "readKey / readKeyColon length invariance on oversized unknown keys (<16B vs >=16B remaining)" {
     const SmallKey = struct { a: i64 };
-    const CS = codec.Codec(SmallKey);
+    const CS = codec.Json(SmallKey);
     const SmallKeyText = struct { a: []const u8 };
-    const CST = codec.Codec(SmallKeyText);
+    const CST = codec.Json(SmallKeyText);
 
     var segs: [4]codec.Segment = undefined;
 
@@ -1723,7 +1723,7 @@ test "Sequential enums backed by i8, i32, u128 (and single-variant / non-sequent
         const E = case[0];
         const val = case[1];
         const expected = case[2];
-        const C = codec.Codec(E);
+        const C = codec.Json(E);
 
         const encoded = try encodeToSlice(E, testing.allocator, val);
         defer testing.allocator.free(encoded);
@@ -1819,7 +1819,7 @@ test "EncodeOptions.validate_utf8 strict vs trusted mode across structs, unions,
     //    strict mode returns error.InvalidText; trusted mode passes raw high bytes through
     //    and still escapes < 0x20, '"', '\\' (and returns WriteFailed on undersized fixed buffers).
     const StrBox = struct { s: []const u8 };
-    const CBox = codec.Codec(StrBox);
+    const CBox = codec.Json(StrBox);
     const bad_inputs = [_]struct { raw: []const u8, expected_json: []const u8 }{
         .{ .raw = "\xff", .expected_json = "{\"s\":\"\xff\"}" },
         .{ .raw = "\xed\xa0\x80", .expected_json = "{\"s\":\"\xed\xa0\x80\"}" },
@@ -1872,9 +1872,9 @@ test "EncodeOptions.validate_utf8 strict vs trusted mode across structs, unions,
     const FBox = struct { x: f64, y: f32 };
     var err_buf: [64]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
-    try testing.expectError(error.NonFinite, codec.Codec(FBox).encodeWithOptions(&err_w, .{ .x = std.math.nan(f64), .y = 0 }, .{ .validate_utf8 = false }));
-    try testing.expectError(error.NonFinite, codec.Codec(FBox).encodeWithOptions(&err_w, .{ .x = std.math.inf(f64), .y = 0 }, .{ .validate_utf8 = false }));
-    try testing.expectError(error.NonFinite, codec.Codec(FBox).encodeWithOptions(&err_w, .{ .x = 0, .y = -std.math.inf(f32) }, .{ .validate_utf8 = false }));
+    try testing.expectError(error.NonFinite, codec.Json(FBox).encodeWithOptions(&err_w, .{ .x = std.math.nan(f64), .y = 0 }, .{ .validate_utf8 = false }));
+    try testing.expectError(error.NonFinite, codec.Json(FBox).encodeWithOptions(&err_w, .{ .x = std.math.inf(f64), .y = 0 }, .{ .validate_utf8 = false }));
+    try testing.expectError(error.NonFinite, codec.Json(FBox).encodeWithOptions(&err_w, .{ .x = 0, .y = -std.math.inf(f32) }, .{ .validate_utf8 = false }));
 
     var deep_arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer deep_arena.deinit();
@@ -1886,5 +1886,5 @@ test "EncodeOptions.validate_utf8 strict vs trusted mode across structs, unions,
     }
     var deep_out = std.Io.Writer.Allocating.init(testing.allocator);
     defer deep_out.deinit();
-    try testing.expectError(error.DepthLimit, codec.Codec(types.Node).encodeWithOptions(&deep_out.writer, node, .{ .validate_utf8 = false }));
+    try testing.expectError(error.DepthLimit, codec.Json(types.Node).encodeWithOptions(&deep_out.writer, node, .{ .validate_utf8 = false }));
 }

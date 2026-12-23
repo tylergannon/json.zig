@@ -1,5 +1,5 @@
 const std = @import("std");
-const codec = @import("json");
+const codec = @import("codec");
 const fixtures = @import("fixtures");
 const types = fixtures.types;
 
@@ -38,7 +38,7 @@ fn benchWorkload(
     io: std.Io,
     stdout: *std.Io.Writer,
 ) !void {
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var ws = if (comptime C.Workspace.is_fixed) C.Workspace{} else C.Workspace.init(gpa);
     defer ws.deinit();
 

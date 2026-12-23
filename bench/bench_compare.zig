@@ -1,5 +1,5 @@
 const std = @import("std");
-const codec = @import("json");
+const codec = @import("codec");
 const fixtures = @import("fixtures");
 const build_options = @import("build_options");
 const lalinsky = if (build_options.has_lalinsky) @import("lalinsky") else struct {};
@@ -224,7 +224,7 @@ fn renderVal(v: anytype, w: *std.Io.Writer, rng: std.Random, opts: CustomRenderO
 
 fn encodeMinified(comptime T: type, ga: std.mem.Allocator, value: T) ![]const u8 {
     var out = std.Io.Writer.Allocating.init(ga);
-    try codec.Codec(T).encode(&out.writer, value);
+    try codec.Json(T).encode(&out.writer, value);
     return out.written();
 }
 
@@ -285,7 +285,7 @@ fn verifyEquivalence(
     input: []const u8,
     gpa: std.mem.Allocator,
 ) !void {
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var ws = if (comptime C.Workspace.is_fixed) C.Workspace{} else C.Workspace.init(gpa);
     defer ws.deinit();
 
@@ -459,7 +459,7 @@ fn calibrateAndRun(
     var enc_buf = std.Io.Writer.Allocating.init(gpa);
     defer enc_buf.deinit();
 
-    const C = if (engine == .ours) codec.Codec(T) else void;
+    const C = if (engine == .ours) codec.Json(T) else void;
     var ws = if (engine == .ours)
         (if (comptime C.Workspace.is_fixed) C.Workspace{} else C.Workspace.init(gpa))
     else {};
@@ -585,7 +585,7 @@ fn benchOursValidUtf8Encode(
     var enc_buf = std.Io.Writer.Allocating.init(gpa);
     defer enc_buf.deinit();
 
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var ws = if (comptime C.Workspace.is_fixed) C.Workspace{} else C.Workspace.init(gpa);
     defer ws.deinit();
 
@@ -673,7 +673,7 @@ fn benchColdSmpDecode(
     w: *std.Io.Writer,
 ) !void {
     const smp = std.heap.smp_allocator;
-    const C = if (engine == .ours) codec.Codec(T) else void;
+    const C = if (engine == .ours) codec.Json(T) else void;
     var ws = if (engine == .ours and !cold_ws)
         (if (comptime C.Workspace.is_fixed) C.Workspace{} else C.Workspace.init(smp))
     else {};
@@ -803,7 +803,7 @@ fn benchStream256Encode(
     io: std.Io,
     w: *std.Io.Writer,
 ) !void {
-    const C = if (engine == .ours or engine == .ours_valid_utf8) codec.Codec(T) else void;
+    const C = if (engine == .ours or engine == .ours_valid_utf8) codec.Json(T) else void;
 
     // Warmup + measure output byte count & drains
     var out_bytes: usize = 0;
@@ -929,7 +929,7 @@ const CapturingSink256 = struct {
 };
 
 fn verifyStream256Equivalence(comptime T: type, name: []const u8, value: T, gpa: std.mem.Allocator) !void {
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var buf1: [256]u8 = undefined;
     var s_ours = CapturingSink256.init(gpa, &buf1);
     defer s_ours.deinit();
@@ -987,7 +987,7 @@ fn benchSlab1000(
     w: *std.Io.Writer,
 ) !void {
     const count = 1000;
-    const C = if (engine == .ours) codec.Codec(Report) else void;
+    const C = if (engine == .ours) codec.Json(Report) else void;
     var ws = if (engine == .ours)
         (if (comptime C.Workspace.is_fixed) C.Workspace{} else C.Workspace.init(gpa))
     else {};
@@ -1071,7 +1071,7 @@ pub fn main(init: std.process.Init) !void {
     const ga = gen_arena.allocator();
 
     // Generate values deterministically, then serialize primary corpus as strictly
-    // minified (0-whitespace) in-order JSON via codec.Codec(T).encode so there is
+    // minified (0-whitespace) in-order JSON via codec.Json(T).encode so there is
     // zero artificial whitespace or field-shuffling bias.
     const fixed_val = try fixtures.generate(FixedTelemetry, ga, .{ .seed = 7 });
     const fixed_json = try encodeMinified(FixedTelemetry, ga, fixed_val);

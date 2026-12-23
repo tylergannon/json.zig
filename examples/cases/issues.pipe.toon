@@ -1,0 +1,8 @@
+repo: acme/widgets
+open: 3
+closed: 41
+items[3|]{number|title|state|author}:
+    212|Crash on empty input|open|dana
+    209|"Docs: fix the \"quick start\", again"|open|lee
+    198|"404"|open|sam
+next[3|]: issues view 212|issues list --state closed|issues --help

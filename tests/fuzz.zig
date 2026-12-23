@@ -1,6 +1,6 @@
 const std = @import("std");
 const testing = std.testing;
-const codec = @import("json");
+const codec = @import("codec");
 const fixtures = @import("fixtures");
 const types = fixtures.types;
 
@@ -50,12 +50,12 @@ const CountingAllocator = struct {
 fn encodeToSlice(comptime T: type, allocator: std.mem.Allocator, value: T) ![]u8 {
     var out = std.Io.Writer.Allocating.init(allocator);
     errdefer out.deinit();
-    try codec.Codec(T).encode(&out.writer, value);
+    try codec.Json(T).encode(&out.writer, value);
     return try out.toOwnedSlice();
 }
 
 fn fuzzType(comptime T: type, seeds: usize, max_depth: usize, max_nodes: usize) !void {
-    const C = codec.Codec(T);
+    const C = codec.Json(T);
     var gen_arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer gen_arena.deinit();
 
