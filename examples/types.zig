@@ -140,6 +140,27 @@ pub const Sessions = struct {
     sessions: []const Session,
 };
 
+/// Two shapes that look like a keyed table to the type alone, and are one only while every
+/// field holds an object. `Tail` has nothing but optional scalars, left out when null. `Span`
+/// has two optional structs: `from` and `to` are rows of one table while both are set, and
+/// plain `null`s when neither is.
+pub const Tail = struct {
+    pub const json_schema = .{ .require_nullable_fields = false };
+
+    pub const Mark = struct { seq: u64, at_ms: u64 };
+    pub const Span = struct { from: ?Mark, to: ?Mark };
+
+    cursor: ?u64,
+    head_seq: ?u64,
+    label: ?[]const u8,
+    span: ?Span,
+    lag: ?struct {
+        pub const json_schema = .{ .require_nullable_fields = false };
+        rows: ?u32,
+        bytes: ?u64,
+    },
+};
+
 /// Shapes with no fields of their own. The proof harness uses them to run arbitrary JSON
 /// documents, such as the JSONTestSuite corpus, through the decoder.
 pub const Strings = []const []const u8;
@@ -163,6 +184,7 @@ pub const all = [_]Entry{
     .{ .name = "fleet", .Type = Fleet, .portable = false },
     .{ .name = "crew", .Type = Crew, .portable = false },
     .{ .name = "sessions", .Type = Sessions, .portable = false },
+    .{ .name = "tail", .Type = Tail, .portable = false },
     .{ .name = "strings", .Type = Strings, .portable = false },
     .{ .name = "numbers", .Type = Numbers, .portable = false },
     .{ .name = "integers", .Type = Integers, .portable = false },

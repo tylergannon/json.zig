@@ -44,9 +44,11 @@ TYPES = GENERATED + ["env", "fleet", "strings", "numbers", "integers", "flags", 
 # Judged in the toon phase only. `crew` has fields that are not required: its JSON round trip
 # writes a null there as an absent key, which the accept and reject phases would report as a
 # changed value. The toon phase compares our TOON with our own JSON, so it is unaffected.
-TOON_TYPES = TYPES + ["crew", "sessions"]
+# `tail` is an object whose fields may all be scalars or all be objects, which decides whether
+# it is a keyed table.
+TOON_TYPES = TYPES + ["crew", "sessions", "tail"]
 # Judged a second time with `--absent-null`, which only changes fields that are not required.
-ABSENT_NULL_TYPES = ["crew", "sessions"]
+ABSENT_NULL_TYPES = ["crew", "sessions", "tail"]
 
 JTS_COMMIT = "1ef36fa01286573e846ac449e8683f8833c5b26a"
 JTS_URL = f"https://codeload.github.com/nst/JSONTestSuite/tar.gz/{JTS_COMMIT}"

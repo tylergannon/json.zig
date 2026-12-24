@@ -1,0 +1,1 @@
+{"cursor":7,"head_seq":9,"label":"orders","span":{"from":{"seq":3,"at_ms":1700000000000},"to":{"seq":9,"at_ms":1700000004500}},"lag":{"rows":2,"bytes":512}}

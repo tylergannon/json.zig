@@ -224,7 +224,7 @@ The specification fixes the layout from the shape of the data, so there is littl
 | Struct or `Map` whose values are all structs with the same keys (two or more) | Keyed table: `depots[2:]{x,y}:` then `north: 0,10` |
 | Any other slice | List: one `- ` item per element |
 
-Where the Zig type settles the layout, the choice is made at compile time. Where it does not, the encoder compares the values first: a slice of structs with an optional struct field, a field marked not required, a tagged union, or a `Map` is a table only while every element has the same keys. [`fleet.toon`](examples/cases/fleet.toon) and [`fleet.mixed.toon`](examples/cases/fleet.mixed.toon) show the same type both ways.
+Where the Zig type settles the layout, the choice is made at compile time. Where it does not, the encoder compares the values first: a slice of structs with an optional struct field, a field marked not required, a tagged union, or a `Map` is a table only while every element has the same keys. [`fleet.toon`](examples/cases/fleet.toon) and [`fleet.mixed.toon`](examples/cases/fleet.mixed.toon) show the same type both ways. A struct is a keyed table only while every field it writes holds a struct: two optional scalars, or two optional structs that are both null, are ordinary `key: value` lines, as in [`tail.two.toon`](examples/cases/tail.two.toon) and [`tail.open.toon`](examples/cases/tail.open.toon), while [`tail.toon`](examples/cases/tail.toon) has `span` as a keyed table.
 
 ### Rows that leave fields out
 
