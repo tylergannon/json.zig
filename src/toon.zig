@@ -284,7 +284,8 @@ fn maybeKeyed(comptime T: type) bool {
     }
 }
 
-/// Spec §9.5 keyed tabular detection: at least two entries, every one conforming to the first.
+/// Spec §9.5 keyed tabular detection: at least two entries, every one an object conforming to
+/// the first.
 fn isKeyed(comptime T: type, v: *const T, fill: bool) WriterError!bool {
     if (comptime !maybeKeyed(T)) return false;
     if (count(T, v, fill) < 2) return false;
@@ -298,6 +299,9 @@ fn KeyedCtx(comptime T: type) type {
         fill: bool,
 
         fn entry(self: *@This(), _: []const u8, comptime C: type, child: *const C) WriterError!bool {
+            // Two primitives conform to each other, but a keyed table needs rows: scalars, or
+            // optional structs that are all null, are ordinary `key: value` lines.
+            if (kindOf(C, child) != .object) return false;
             var first: FirstConformsCtx(C) = .{ .child = child, .fill = self.fill };
             _ = try forEach(T, self.v, self.fill, &first);
             return first.ok;

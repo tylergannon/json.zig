@@ -1,0 +1,9 @@
+cursor: 7
+head_seq: 9
+label: orders
+span[2:]{seq,at_ms}:
+  from: 3,1700000000000
+  to: 9,1700000004500
+lag:
+  rows: 2
+  bytes: 512
