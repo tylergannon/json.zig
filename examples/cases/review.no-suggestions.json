@@ -1,0 +1,9 @@
+{
+  "verdict": "revise",
+  "confidence": 0.9,
+  "findings": [
+    { "file": "src/main.zig", "line": 12, "severity": "warning", "message": "unused import", "suggestion": null },
+    { "file": "src/toon.zig", "line": 44, "severity": "note", "message": "clarify comment", "suggestion": null }
+  ],
+  "summary": "Two small cleanups."
+}

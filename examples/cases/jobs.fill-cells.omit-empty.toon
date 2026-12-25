@@ -1,0 +1,21 @@
+project: ""
+jobs[3]{id,status,owner,meta{host,zone}}:
+  j1,done,null,null,null
+  j2,running,null,null,null
+  j3,queued,null,null,null
+steps[2]{type,name}:
+  build,compile
+  deploy,release
+blanks[2]{a,b}:
+  null,null
+  null,null
+buckets:
+  empty: []
+  ready[2]: 1,2
+endpoints:
+  primary:
+    host: a.example
+    tls_note: null
+  backup:
+    host: b.example
+    proxy_note: null

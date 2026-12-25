@@ -41,14 +41,12 @@ import jsonschema
 
 GENERATED = ["review", "drawing", "order", "tree", "issues"]  # `generate` has no notion of maps
 TYPES = GENERATED + ["env", "fleet", "strings", "numbers", "integers", "flags", "grid", "dict"]
-# Judged in the toon phase only. `crew` has fields that are not required: its JSON round trip
-# writes a null there as an absent key, which the accept and reject phases would report as a
-# changed value. The toon phase compares our TOON with our own JSON, so it is unaffected.
-# `tail` is an object whose fields may all be scalars or all be objects, which decides whether
-# it is a keyed table.
-TOON_TYPES = TYPES + ["crew", "sessions", "tail"]
-# Judged a second time with `--absent-null`, which only changes fields that are not required.
-ABSENT_NULL_TYPES = ["crew", "sessions", "tail"]
+# Judged in the toon phase only. `crew`, `sessions`, `tail`, and `jobs` have fields that are
+# not required: their JSON round trip writes a null there as an absent key, which the accept
+# and reject phases would report as a changed value. The toon phase compares our TOON with our
+# own JSON, so it is unaffected.
+TOON_TYPES = TYPES + ["crew", "sessions", "tail", "jobs"]
+TABULAR_NULL_MODES = ["strict", "fill_cells", "drop_null_columns"]
 
 JTS_COMMIT = "1ef36fa01286573e846ac449e8683f8833c5b26a"
 JTS_URL = f"https://codeload.github.com/nst/JSONTestSuite/tar.gz/{JTS_COMMIT}"
@@ -522,15 +520,16 @@ class Prover:
             )
         return package
 
-    def alike(self, value):
+    def alike(self, value, make_null_col=False):
         """A copy of `value` in which, at random, the members of an array or object are made
         the same shape: all null or all objects, with the keys of the first in shuffled order.
-        Random values are rarely alike by chance, and tables are only for values that are."""
+        When `make_null_col` is set, also nulls out a shared optional column across every row
+        so `drop_null_columns` gets dense coverage."""
         r = self.rng
         if isinstance(value, list):
-            members = [self.alike(x) for x in value]
+            members = [self.alike(x, make_null_col) for x in value]
         elif isinstance(value, dict):
-            members = [self.alike(x) for x in value.values()]
+            members = [self.alike(x, make_null_col) for x in value.values()]
         else:
             return value
         first = members[0] if members else None
@@ -545,26 +544,156 @@ class Prover:
                 members[i] = m
         return members if isinstance(value, list) else dict(zip(value, members))
 
+    def targeted_toon_lines(self, t):
+        """Deterministic edge-case documents ensuring every TOON option and fallback fires."""
+        if t == "jobs":
+            return [
+                # All-null column + all-null nested group + empty row slices + empty map entry + union arms + all-null table + differing keyed structs
+                json.dumps({
+                    "project": "",
+                    "jobs": [
+                        {"id": "j1", "status": "done", "meta": {"host": None, "zone": None}, "artifacts": []},
+                        {"id": "j2", "status": "running", "meta": {"host": None, "zone": None}, "artifacts": []},
+                    ],
+                    "steps": [
+                        {"type": "build", "name": "compile"},
+                        {"type": "deploy", "name": "release"},
+                    ],
+                    "blanks": [{"a": None, "b": None}, {"a": None, "b": None}],
+                    "warnings": [],
+                    "tags": [],
+                    "buckets": {"empty": [], "ready": [1, 2]},
+                    "endpoints": {
+                        "primary": {"host": "a.example", "tls_note": None},
+                        "backup": {"host": "b.example", "proxy_note": None},
+                    },
+                }),
+                # Partial-null nested group + non-empty row slice on one row + null tags vs empty tags
+                json.dumps({
+                    "project": "alpha",
+                    "note": "hi",
+                    "jobs": [
+                        {"id": "j1", "status": "done", "owner": "ada", "meta": {"host": "h1", "zone": None}, "artifacts": ["a.bin"]},
+                        {"id": "j2", "status": "queued", "meta": {"host": None, "zone": None}, "artifacts": []},
+                    ],
+                    "steps": [
+                        {"type": "build", "name": "compile", "target": "x86_64"},
+                        {"type": "deploy", "name": "release"},
+                    ],
+                    "blanks": [{"a": 1, "b": None}, {"a": None, "b": None}],
+                    "warnings": ["slow"],
+                    "buckets": {"empty": []},
+                }),
+                # Differing union arms with same-tag optional null
+                json.dumps({
+                    "project": "beta",
+                    "jobs": [
+                        {"id": "j1", "status": "done", "owner": "ada", "meta": {"host": None, "zone": None}, "artifacts": []},
+                        {"id": "j2", "status": "done", "meta": {"host": None, "zone": None}, "artifacts": []},
+                    ],
+                    "steps": [
+                        {"type": "build", "name": "a"},
+                        {"type": "build", "name": "b", "target": "arm64"},
+                    ],
+                    "blanks": [{"a": None, "b": None}],
+                    "warnings": [],
+                    "buckets": {},
+                }),
+            ]
+        if t == "crew":
+            return [
+                json.dumps({
+                    "members": [
+                        {"name": "Ada", "callsign": "Lark"},
+                        {"name": "Grace", "home": {"x": 3, "y": 4}},
+                        {"name": "Linus"},
+                    ],
+                    "by_role": {
+                        "pilot": {"name": "Ada", "callsign": "Lark"},
+                        "engineer": {"name": "Grace"},
+                    },
+                }),
+                json.dumps({
+                    "members": [
+                        {"name": "Ada"},
+                        {"name": "Grace", "callsign": "Wren"},
+                    ],
+                    "by_role": {
+                        "pilot": {"name": "Ada", "home": {"x": 1, "y": 2}},
+                        "engineer": {"name": "Grace"},
+                    },
+                }),
+            ]
+        if t == "sessions":
+            return [
+                json.dumps({
+                    "sessions": [
+                        {"id": "s1", "state": "open", "release": "cur", "started_ms": 1},
+                        {"id": "s2", "state": "open", "release": "cur", "effort": "low", "started_ms": 2},
+                    ]
+                }),
+            ]
+        if t == "review":
+            return [
+                json.dumps({
+                    "verdict": "revise",
+                    "confidence": 0.5,
+                    "findings": [
+                        {"file": "a.zig", "line": 1, "severity": "note", "message": "m1", "suggestion": None},
+                        {"file": "b.zig", "line": 2, "severity": "warning", "message": "m2", "suggestion": None},
+                    ],
+                    "summary": "ok",
+                }),
+            ]
+        if t == "tail":
+            return [
+                json.dumps({"cursor": 7, "span": {"from": None, "to": None}}),
+                json.dumps({
+                    "cursor": 7,
+                    "span": {"from": {"seq": 1, "at_ms": 10}, "to": {"seq": 2, "at_ms": 20}},
+                }),
+            ]
+        return []
+
     def toon(self, cache):
         judge = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toon_judge.mjs")
         package = self.toon_package(cache)
+        schema_dir = os.path.join(cache, "schemas")
+        os.makedirs(schema_dir, exist_ok=True)
         counts = Counter()
         for t in TOON_TYPES:
-            lines = []
+            schema_path = os.path.join(schema_dir, f"{t}.schema.json")
+            with open(schema_path, "w") as sf:
+                json.dump(self.schemas[t], sf)
+
+            lines = list(self.targeted_toon_lines(t))
             if t in GENERATED:
                 lines += self.run("generate", t, str(self.cases), str(self.seed)).split("\n")[:-1]
             lines += [self.write(self.make(self.schemas[t], self.schemas[t])) for _ in range(self.cases)]
             lines += [self.write(self.alike(self.make(self.schemas[t], self.schemas[t]))) for _ in range(self.cases)]
-            runs = [(d, i, False) for d, i in TOON_OPTIONS]
-            if t in ABSENT_NULL_TYPES:
-                runs += [(d, i, True) for d, i in TOON_OPTIONS]
-            for delimiter, indent, absent_null in runs:
-                extra = ["--absent-null"] if absent_null else []
+
+            # All 6 option combinations on default (comma, 2) + all 3 delimiters on strict & drop+omit.
+            runs = []
+            for d, ind in TOON_OPTIONS:
+                runs.append((d, ind, "strict", False))
+            for mode in TABULAR_NULL_MODES:
+                for omit in (False, True):
+                    if (mode, omit) == ("strict", False):
+                        continue
+                    runs.append(("comma", 2, mode, omit))
+            for d, ind in TOON_OPTIONS[1:]:
+                if t in ("review", "drawing", "order", "issues", "fleet", "crew", "sessions", "tail", "jobs"):
+                    runs.append((d, ind, "drop_null_columns", True))
+
+            for delimiter, indent, tabular_nulls, omit_empty in runs:
+                extra = ["--tabular-nulls", tabular_nulls]
+                if omit_empty:
+                    extra.append("--omit-empty-slices")
                 results = self.batch(t, lines, "--toon", "--delimiter", delimiter, "--indent", str(indent), *extra)
                 # Lines the JSON decoder rejects are the `accept` phase's business, not this one's.
                 cases = [rest for verdict, rest in results if verdict == "ok"]
                 p = subprocess.run(
-                    ["node", judge, package, delimiter, str(indent)] + (["absent-null"] if absent_null else []),
+                    ["node", judge, package, delimiter, str(indent), tabular_nulls, "1" if omit_empty else "0", schema_path],
                     input=("\n".join(cases) + "\n").encode("utf-8"), capture_output=True,
                 )
                 if p.returncode != 0:
@@ -574,16 +703,21 @@ class Prover:
                     raise RuntimeError(f"toon judge: sent {len(cases)} cases, got {len(verdicts)} verdicts")
                 for case, verdict in zip(cases, verdicts):
                     counts["cases"] += 1
-                    counts["absent as null"] += absent_null
+                    counts[f"mode:{tabular_nulls}"] += 1
+                    if omit_empty:
+                        counts["omit_empty_slices"] += 1
                     document, text = case.split("\t", 1)
                     ours = json.loads(text)
                     counts["tables"] += bool(re.search(r"\[[0-9]+[\t|]?\]\{", ours))
                     counts["keyed tables"] += bool(re.search(r"\[[0-9]+:[\t|]?\]\{", ours))
                     counts["lists"] += bool(re.search(r"^ *- ", ours, re.M))
-                    if verdict == "ok":
-                        continue
                     kind, _, detail = verdict.partition("\t")
-                    shown = f"{document}\n      our TOON ({delimiter}, indent {indent}): {text}"
+                    if kind == "ok":
+                        st = json.loads(detail)
+                        for k, v in st.items():
+                            counts[f"stat:{k}"] += v
+                        continue
+                    shown = f"{document}\n      our TOON ({delimiter}, indent {indent}, {tabular_nulls}, omit={omit_empty}): {text}"
                     if kind == "decode-error":
                         self.fail("toon", t, f"reference decoder rejects our TOON ({detail[:160]})", shown)
                     elif kind == "decode-differs":
@@ -596,6 +730,11 @@ class Prover:
                                 break
                         else:
                             self.fail("toon", t, f"reference encoder writes it differently: {detail[:300]}", shown)
+
+        # Fail on zero coverage of any new behaviour or fallback.
+        for stat in ("omittedSlices", "promotedTables", "promotedKeyed", "droppedTables", "dropFallbackFill", "fallbackStrict"):
+            if counts[f"stat:{stat}"] == 0:
+                self.fail("toon", "(coverage)", f"zero coverage for {stat}", "")
         return counts, package
 
 
@@ -626,10 +765,13 @@ def main():
     with open(os.path.join(package, "package.json")) as f:
         version = json.load(f)["version"]
     print(f"toon    {c['cases']} TOON documents ({c['tables']} with a table, {c['keyed tables']} with a keyed table, "
-          f"{c['lists']} with a list): {TOON_PACKAGE} {version} decodes each to the value in our JSON "
+          f"{c['lists']} with a list): {TOON_PACKAGE} {version} decodes each to the expected value "
           f"and encodes that value to the same bytes, but for the differences listed below")
-    print(f"        {c['absent as null']} of them written with --absent-null: it decodes each to our JSON plus a "
-          f"null for every key left out, and encodes what it decoded to the same bytes")
+    print(f"        modes: strict {c['mode:strict']}, fill_cells {c['mode:fill_cells']}, "
+          f"drop_null_columns {c['mode:drop_null_columns']}; omit_empty_slices {c['omit_empty_slices']}")
+    print(f"        coverage: {c['stat:promotedTables']} tables + {c['stat:promotedKeyed']} keyed tables promoted, "
+          f"{c['stat:droppedTables']} tables with dropped null columns, {c['stat:dropFallbackFill']} drop->fill fallbacks, "
+          f"{c['stat:fallbackStrict']} fill->strict fallbacks, {c['stat:omittedSlices']} omitted empty slices")
 
     if p.toon_excused:
         print("\ndifferent from the reference TOON encoder on purpose (same value, different bytes):")

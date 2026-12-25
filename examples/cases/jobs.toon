@@ -1,0 +1,38 @@
+project: ""
+jobs[3]:
+  - id: j1
+    status: done
+    meta:
+      host: null
+      zone: null
+    artifacts: []
+  - id: j2
+    status: running
+    meta:
+      host: null
+      zone: null
+    artifacts: []
+  - id: j3
+    status: queued
+    meta:
+      host: null
+      zone: null
+    artifacts: []
+steps[2]{type,name}:
+  build,compile
+  deploy,release
+blanks[2]{a,b}:
+  null,null
+  null,null
+warnings: []
+tags: []
+buckets:
+  empty: []
+  ready[2]: 1,2
+endpoints:
+  primary:
+    host: a.example
+    tls_note: null
+  backup:
+    host: b.example
+    proxy_note: null
