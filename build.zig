@@ -10,18 +10,23 @@ const test_suites = .{
 
 /// Example types that have `<name>.json`, `<name>.canonical.json` and `<name>.schema.json`
 /// in examples/cases.
-const example_types = .{ "review", "drawing", "order", "tree", "env", "issues", "fleet", "crew", "sessions", "tail" };
+const example_types = .{ "review", "drawing", "order", "tree", "env", "issues", "fleet", "crew", "sessions", "tail", "jobs" };
 
 /// TOON cases: type name, input file, arguments after it, and the file holding the expected
 /// output, all in examples/cases. Every type in `example_types` also has `<name>.toon`.
 const example_toon_cases = .{
     .{ "fleet", "fleet.mixed.json", &[_][]const u8{}, "fleet.mixed.toon" },
     .{ "crew", "crew.uneven.json", &[_][]const u8{}, "crew.uneven.toon" },
-    .{ "crew", "crew.uneven.json", &[_][]const u8{"--absent-null"}, "crew.uneven.absent-null.toon" },
-    .{ "sessions", "sessions.json", &[_][]const u8{"--absent-null"}, "sessions.absent-null.toon" },
+    .{ "crew", "crew.uneven.json", &[_][]const u8{ "--tabular-nulls", "fill_cells" }, "crew.uneven.fill-cells.toon" },
+    .{ "crew", "crew.uneven.json", &[_][]const u8{ "--tabular-nulls", "drop_null_columns" }, "crew.uneven.drop-null-columns.toon" },
+    .{ "sessions", "sessions.json", &[_][]const u8{ "--tabular-nulls", "fill_cells" }, "sessions.fill-cells.toon" },
+    .{ "sessions", "sessions.open.json", &[_][]const u8{ "--tabular-nulls", "drop_null_columns" }, "sessions.open.drop-null-columns.toon" },
     .{ "tail", "tail.two.json", &[_][]const u8{}, "tail.two.toon" },
     .{ "tail", "tail.open.json", &[_][]const u8{}, "tail.open.toon" },
-    .{ "tail", "tail.open.json", &[_][]const u8{"--absent-null"}, "tail.open.absent-null.toon" },
+    .{ "tail", "tail.open.json", &[_][]const u8{ "--tabular-nulls", "fill_cells" }, "tail.open.fill-cells.toon" },
+    .{ "review", "review.no-suggestions.json", &[_][]const u8{ "--tabular-nulls", "drop_null_columns" }, "review.no-suggestions.drop-null-columns.toon" },
+    .{ "jobs", "jobs.json", &[_][]const u8{ "--tabular-nulls", "fill_cells", "--omit-empty-slices" }, "jobs.fill-cells.omit-empty.toon" },
+    .{ "jobs", "jobs.json", &[_][]const u8{ "--tabular-nulls", "drop_null_columns", "--omit-empty-slices" }, "jobs.drop-null-columns.omit-empty.toon" },
     .{ "issues", "issues.json", &[_][]const u8{ "--delimiter", "pipe", "--indent", "4" }, "issues.pipe.toon" },
     .{ "order", "order.json", &[_][]const u8{ "--delimiter", "tab" }, "order.tab.toon" },
 };

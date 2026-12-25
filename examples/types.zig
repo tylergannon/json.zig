@@ -124,7 +124,8 @@ pub const Crew = struct {
 
 /// A list whose rows leave out what they do not have: an open session has no `closed_ms`, and
 /// `effort` is not always set. Written as it is, the rows have different keys, so TOON cannot
-/// make a table of them. With `ToonOptions.absent_as_null` every row has every key.
+/// make a table of them. With `ToonOptions.tabular_nulls = .fill_cells` every row has every
+/// key; with `.drop_null_columns` columns that are null in every row are also dropped.
 pub const Sessions = struct {
     pub const Session = struct {
         pub const json_schema = .{ .require_nullable_fields = false };
@@ -161,6 +162,68 @@ pub const Tail = struct {
     },
 };
 
+/// Exercises table-scoped `tabular_nulls` and `omit_empty_slices`: nullable required and
+/// non-required columns, a nested struct whose leaves may all be null, empty slices in
+/// structs/rows/maps, an empty string, a union with differing optional payload fields,
+/// an all-null row slice, and a keyed pair of structs with differing optional fields.
+pub const Jobs = struct {
+    pub const json_schema = .{ .require_nullable_fields = false };
+
+    pub const Meta = struct {
+        host: ?[]const u8,
+        zone: ?[]const u8,
+    };
+
+    pub const Job = struct {
+        pub const json_schema = .{ .require_nullable_fields = false };
+
+        id: []const u8,
+        status: enum { queued, running, done },
+        owner: ?[]const u8,
+        meta: Meta,
+        artifacts: []const []const u8,
+    };
+
+    pub const Step = union(enum) {
+        build: struct {
+            pub const json_schema = .{ .require_nullable_fields = false };
+            name: []const u8,
+            target: ?[]const u8,
+        },
+        deploy: struct {
+            pub const json_schema = .{ .require_nullable_fields = false };
+            name: []const u8,
+            region: ?[]const u8,
+        },
+    };
+
+    pub const Blank = struct {
+        a: ?u32,
+        b: ?[]const u8,
+    };
+
+    pub const Endpoints = struct {
+        primary: struct {
+            host: []const u8,
+            tls_note: ?[]const u8,
+        },
+        backup: struct {
+            host: []const u8,
+            proxy_note: ?[]const u8,
+        },
+    };
+
+    project: []const u8,
+    note: ?[]const u8,
+    jobs: []const Job,
+    steps: []const Step,
+    blanks: []const Blank,
+    warnings: []const []const u8,
+    tags: ?[]const []const u8,
+    buckets: codec.Map([]const u32),
+    endpoints: ?Endpoints,
+};
+
 /// Shapes with no fields of their own. The proof harness uses them to run arbitrary JSON
 /// documents, such as the JSONTestSuite corpus, through the decoder.
 pub const Strings = []const []const u8;
@@ -185,6 +248,7 @@ pub const all = [_]Entry{
     .{ .name = "crew", .Type = Crew, .portable = false },
     .{ .name = "sessions", .Type = Sessions, .portable = false },
     .{ .name = "tail", .Type = Tail, .portable = false },
+    .{ .name = "jobs", .Type = Jobs, .portable = false },
     .{ .name = "strings", .Type = Strings, .portable = false },
     .{ .name = "numbers", .Type = Numbers, .portable = false },
     .{ .name = "integers", .Type = Integers, .portable = false },

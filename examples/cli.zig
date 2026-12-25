@@ -5,7 +5,9 @@
 //!   codec-example schema  <type> [--keywords]
 //!   codec-example check   <type> [file]
 //!   codec-example convert <type> [file]
-//!   codec-example toon    <type> [file] [--delimiter comma|tab|pipe] [--indent N] [--absent-null]
+//!   codec-example toon    <type> [file] [--delimiter comma|tab|pipe] [--indent N]
+//!                                       [--tabular-nulls strict|fill_cells|drop_null_columns]
+//!                                       [--omit-empty-slices]
 //!   codec-example batch   <type>
 //!   codec-example generate <type> <count> <seed>
 //!
@@ -26,10 +28,14 @@ const usage =
     \\  convert <type> [file]        Decode JSON into the Zig type and write it back in
     \\                               canonical form: minified, declared field order.
     \\  toon    <type> [file] [--delimiter comma|tab|pipe] [--indent N]
-    \\          [--absent-null]      Decode JSON into the Zig type and write it as TOON.
-    \\                               --absent-null writes a null field that is not required as
-    \\                               null instead of leaving it out, so rows keep the same keys.
-    \\  batch   <type> [--toon] [--delimiter comma|tab|pipe] [--indent N] [--absent-null]
+    \\          [--tabular-nulls strict|fill_cells|drop_null_columns]
+    \\          [--omit-empty-slices]
+    \\                               Decode JSON into the Zig type and write it as TOON.
+    \\                               --tabular-nulls controls null fields in tables and keyed tables.
+    \\                               --omit-empty-slices omits struct/union fields with empty slices.
+    \\  batch   <type> [--toon] [--delimiter comma|tab|pipe] [--indent N]
+    \\          [--tabular-nulls strict|fill_cells|drop_null_columns]
+    \\          [--omit-empty-slices]
     \\                               Read one JSON document per line from standard input. For
     \\                               each, print "ok<TAB>canonical JSON" or "invalid<TAB>reason".
     \\                               With --toon, a third column holds the TOON, as a JSON string.
@@ -129,8 +135,14 @@ fn runTyped(comptime T: type, command: Command, arena: std.mem.Allocator, io: st
                     try err.writeAll("error: --indent must be at least 1\n");
                     return 2;
                 }
-            } else if (std.mem.eql(u8, arg, "--absent-null")) {
-                toon_options.absent_as_null = true;
+            } else if (std.mem.eql(u8, arg, "--tabular-nulls") and i + 1 < rest.len) {
+                i += 1;
+                toon_options.tabular_nulls = std.meta.stringToEnum(codec.ToonTabularNulls, rest[i]) orelse {
+                    try err.print("error: unknown tabular-nulls '{s}'; use strict, fill_cells or drop_null_columns\n", .{rest[i]});
+                    return 2;
+                };
+            } else if (std.mem.eql(u8, arg, "--omit-empty-slices")) {
+                toon_options.omit_empty_slices = true;
             } else if (std.mem.startsWith(u8, arg, "--")) {
                 try err.print("error: unknown option '{s}'\n", .{arg});
                 return 2;

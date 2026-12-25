@@ -1,0 +1,6 @@
+verdict: revise
+confidence: 0.9
+findings[2]{file,line,severity,message}:
+  src/main.zig,12,warning,unused import
+  src/toon.zig,44,note,clarify comment
+summary: Two small cleanups.

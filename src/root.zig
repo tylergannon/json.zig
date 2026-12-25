@@ -31,6 +31,7 @@ pub const EncodeOptions = struct {
 /// Options for `Toon(T).encodeWithOptions`.
 pub const ToonOptions = toon_mod.Options;
 pub const ToonDelimiter = toon_mod.Delimiter;
+pub const ToonTabularNulls = toon_mod.TabularNulls;
 /// The TOON specification version `Toon(T)` writes. It changes whenever the output format does.
 pub const toon_spec_version = toon_mod.spec_version;
 pub const FixedWorkspace = workspace.FixedWorkspace;

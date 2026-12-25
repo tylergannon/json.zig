@@ -1,0 +1,17 @@
+project: ""
+jobs[3]{id,status}:
+  j1,done
+  j2,running
+  j3,queued
+steps[2]{type,name}:
+  build,compile
+  deploy,release
+blanks[2]{a,b}:
+  null,null
+  null,null
+buckets:
+  empty: []
+  ready[2]: 1,2
+endpoints[2:]{host}:
+  primary: a.example
+  backup: b.example

@@ -1,0 +1,4 @@
+sessions[3]{id,state,release,effort,started_ms}:
+  session_1f3b9c0e77a2d410,open,current,null,1766410000000
+  session_9d02ab47e1c35f66,open,current,low,1766430000000
+  session_e4b0f2d6913c7a08,open,current,null,1766450000000

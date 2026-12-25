@@ -215,7 +215,7 @@ items[3]{number,title,state,author}:
 next[3]: issues view 212,issues list --state closed,issues --help
 ```
 
-The specification fixes the layout from the shape of the data, so there is little to configure: the delimiter, the indentation, and [whether fields that are left out are written as `null`](#rows-that-leave-fields-out):
+The specification fixes the layout from the shape of the data, so there is little to configure: the delimiter, the indentation, [how null fields are handled inside tables](#tables-with-null-fields), and [whether empty slices are omitted](#omitting-empty-slices):
 
 | Value | Layout |
 | --- | --- |
@@ -226,15 +226,20 @@ The specification fixes the layout from the shape of the data, so there is littl
 
 Where the Zig type settles the layout, the choice is made at compile time. Where it does not, the encoder compares the values first: a slice of structs with an optional struct field, a field marked not required, a tagged union, or a `Map` is a table only while every element has the same keys. [`fleet.toon`](examples/cases/fleet.toon) and [`fleet.mixed.toon`](examples/cases/fleet.mixed.toon) show the same type both ways. A struct is a keyed table only while every field it writes holds a struct: two optional scalars, or two optional structs that are both null, are ordinary `key: value` lines, as in [`tail.two.toon`](examples/cases/tail.two.toon) and [`tail.open.toon`](examples/cases/tail.open.toon), while [`tail.toon`](examples/cases/tail.toon) has `span` as a keyed table.
 
-### Rows that leave fields out
+### Tables with null fields
 
-A field marked not required is left out when it is null, in TOON as in JSON. Rows that leave out different fields have different keys, so they are a list, not a table. Set `absent_as_null` to write those fields as `null`: every row then has every key and the slice stays a table.
+A field marked not required is left out when it is null, in TOON as in JSON. Rows that leave out different fields have different keys, so they are a list, not a table. `ToonOptions.tabular_nulls` (type `codec.ToonTabularNulls`, replacing pre-0.3 `absent_as_null`) controls how null fields are handled **inside tables and keyed tables only** — root objects, standalone nested structs, list items, and the outer container of a keyed table always follow `Json(T).encode`'s omission rules:
+
+- `.strict` (default): exact TOON 4.4 form of `Json(T).encode`.
+- `.fill_cells`: in tables and keyed tables, omitted non-required fields that are null are written as `null` cells so every row has the same keys and stays a table.
+- `.drop_null_columns`: like `.fill_cells`, plus any struct or union column (required or not — including an optional struct or a nested struct whose leaves are all null) whose value is `null` in every row is dropped from the header and rows. If dropping would leave no columns, the table falls back to `.fill_cells` so every row stays visible. `Map` keys are data and are never filled or dropped.
 
 ```zig
-try codec.Toon(Sessions).encodeWithOptions(writer, sessions, .{ .absent_as_null = true });
+try codec.Toon(Sessions).encodeWithOptions(writer, sessions, .{ .tabular_nulls = .fill_cells });
+try codec.Toon(Sessions).encodeWithOptions(writer, sessions, .{ .tabular_nulls = .drop_null_columns });
 ```
 
-For [`examples/cases/sessions.json`](examples/cases/sessions.json), where open sessions have no `closed_ms` and `effort` is not always set, `zig build example -- toon sessions examples/cases/sessions.json --absent-null` prints:
+For [`examples/cases/sessions.json`](examples/cases/sessions.json), where open sessions have no `closed_ms` and `effort` is not always set, `zig build example -- toon sessions examples/cases/sessions.json --tabular-nulls fill_cells` prints:
 
 ```
 sessions[6]{id,state,release,effort,started_ms,closed_ms}:
@@ -246,9 +251,13 @@ sessions[6]{id,state,release,effort,started_ms,closed_ms}:
   session_e4b0f2d6913c7a08,open,current,null,1766450000000,null
 ```
 
-That is 479 bytes. Without the option the same value is the 760-byte list in [`sessions.toon`](examples/cases/sessions.toon), and its JSON is 726 bytes.
+That is 479 bytes. Without the option the same value is the 760-byte list in [`sessions.toon`](examples/cases/sessions.toon), and its JSON is 726 bytes. When every session is open ([`sessions.open.json`](examples/cases/sessions.open.json)), `--tabular-nulls drop_null_columns` also drops `closed_ms` ([`sessions.open.drop-null-columns.toon`](examples/cases/sessions.open.drop-null-columns.toon)).
 
-The option is off by default because the output is then no longer the TOON form of the JSON: it has a `null` where the JSON has no key. It only fills in primitives. An optional struct field that is null in some rows and set in others still makes a list, since a `null` and an object cannot share a column; [`crew.uneven.absent-null.toon`](examples/cases/crew.uneven.absent-null.toon) shows that.
+Both non-strict modes are off by default because the output is then no longer the TOON form of the JSON (`.fill_cells` adds `null` cells; `.drop_null_columns` omits all-null columns, including required nullable fields on portable structs as in [`review.no-suggestions.drop-null-columns.toon`](examples/cases/review.no-suggestions.drop-null-columns.toon)). An optional struct field that is null in some rows and set in others still makes a list, since a `null` and an object cannot share a column, and list items keep normal omission ([`crew.uneven.fill-cells.toon`](examples/cases/crew.uneven.fill-cells.toon), [`crew.uneven.drop-null-columns.toon`](examples/cases/crew.uneven.drop-null-columns.toon)).
+
+### Omitting empty slices
+
+Set `ToonOptions.omit_empty_slices = true` to omit struct and union payload fields whose value is an empty slice or zero-length array (`[]`, including a non-null optional holding an empty slice). Empty strings (`[]const u8`), `Map` entries, root arrays, and array elements are never omitted, and an omitted empty slice is never filled with `null` by `tabular_nulls`. Omission runs before layout detection, so a slice of structs whose empty array fields are all omitted can render as a table ([`jobs.drop-null-columns.omit-empty.toon`](examples/cases/jobs.drop-null-columns.omit-empty.toon)). Note that for a non-required optional slice field (`?[]const T`), omitting empty slices makes `null` and `[]` indistinguishable in the output.
 
 `encode` checks the whole value before it writes, with the limits the JSON encoder has: `error.NonFinite`, `error.InvalidText`, `error.DepthLimit`, `error.DuplicateKey`, and `error.MaxItemsExceeded`. The output has no trailing newline.
 

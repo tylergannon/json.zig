@@ -1,0 +1,7 @@
+{
+  "sessions": [
+    { "id": "session_1f3b9c0e77a2d410", "state": "open", "release": "current", "started_ms": 1766410000000 },
+    { "id": "session_9d02ab47e1c35f66", "state": "open", "release": "current", "effort": "low", "started_ms": 1766430000000 },
+    { "id": "session_e4b0f2d6913c7a08", "state": "open", "release": "current", "started_ms": 1766450000000 }
+  ]
+}
